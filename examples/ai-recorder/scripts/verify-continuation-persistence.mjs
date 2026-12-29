@@ -17,7 +17,7 @@ const button = (page, name) => page.getByRole('button', { name, exact: typeof na
 const rows = page => page.getByTestId('recorder-library-row');
 const ranges = page => button(page, /–.* · .* · (Untranscribed|Transcript)$/);
 const clip = n => 'Recording-' + (1720000000000 + 86400000 * n) + '-take' + n + '.m4a';
-const other = clip(0);
+const other = clip(1).replace('-take1.', '-take10.');
 const audio = [];
 for (const [i, hz] of [215, 413, 789, 964].entries()) {
   const file = join(out, i + '.m4a');
@@ -67,6 +67,9 @@ function setup() {
   };
   IDBObjectStore.prototype.add = function (row, ...args) {
     const request = add.call(this, row, ...args);
+    if (sessionStorage.getItem('fail-upgrade') && row.parent && row.name.startsWith(row.parent + '.session.')) {
+      request.addEventListener('success', () => this.transaction.abort());
+    }
     if (window.abortStage && row.pending) {
       window.abortStage = false;
       this.transaction.abort();
@@ -89,11 +92,11 @@ function setup() {
   Object.defineProperty(navigator, 'canShare', { value: () => false });
 }
 
-async function seed(page, legacy, joined) {
+async function seed(page, legacy, joined, separate) {
   await page.waitForFunction(async () => (await indexedDB.databases()).some(x => x.name === 'innosage.audio-recorder'));
-  await page.evaluate(async ({ ids, audio, combined, legacy, joined }) => {
+  await page.evaluate(async ({ ids, audio, combined, legacy, joined, separate }) => {
     const db = await window.library();
-    const tx = db.transaction('files', 'readwrite');
+    const tx = db.transaction(['files', 'settings'], 'readwrite');
     const files = tx.objectStore('files');
     const add = row => files.add(row, row.name);
     const blob = value => new Blob([Uint8Array.from(atob(value), x => x.charCodeAt(0))], { type: 'audio/mp4' });
@@ -111,13 +114,32 @@ async function seed(page, legacy, joined) {
         owner.durationMillis = 4050;
         add({ ...item(2), parent: ids[1] });
       }
+      if (separate) {
+        // Earlier private previews used top-level IDs for a committed child,
+        // its documents and the staged media pointed to by the pending key.
+        add({ name: ids[1] + '.joined-sessions', timeline: owner.timeline, joined: owner.joined, durationMillis: 4050 });
+        add({ name: ids[1] + '.pending-session', pending: { expected: ids[2], take: { name: ids[3] } } });
+        add({ ...item(3), parent: ids[1] });
+        add({ name: ids[2] + '.revision.txt', content: 'Second revision.' });
+        delete owner.timeline;
+        delete owner.joined;
+        delete owner.pending;
+        owner.durationMillis = 2400;
+        const orphan = ids[3].replace('-take3.', '-orphan.');
+        add({ ...item(3), name: orphan, parent: ids[3].replace('-take3.', '-removed.') });
+        add({ name: orphan + '.revision.txt', content: 'Old child.' });
+        const settings = tx.objectStore('settings');
+        settings.put('synthetic', 'value:transcription.' + orphan);
+        settings.put('synthetic', 'value:pro.session.' + ids[2] + '.fixture');
+        settings.put('other', 'value:pro.session.' + ids[0] + '.fixture');
+      }
       add(owner);
       add({ name: ids[1] + '.revision.txt', content: 'Saved revision.' });
       add({ name: ids[1] + '.original.txt', content: 'Original words.' });
     }
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
     db.close();
-  }, { ids: audio.map((_, i) => clip(i)), audio, legacy, joined, combined });
+  }, { ids: audio.map((_, i) => i ? clip(i) : other), audio, legacy, joined, combined, separate });
 }
 
 async function capture(page, tone, fault) {
@@ -162,12 +184,24 @@ async function append(page, tone, fault) {
 async function inspect(page, other) {
   return page.evaluate(async other => {
     const data = await window.saved();
+    const db = await window.library();
+    const request = db.transaction('settings').objectStore('settings').getAllKeys();
+    db.close();
+    const settings = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
     const byId = new Map(data.map(row => [row.name, row]));
     const owner = data.find(row => !row.parent && row.name !== other && row.content instanceof Blob);
     const published = byId.get(owner?.name + '.joined-sessions') ?? owner;
     const pending = byId.get(owner?.name + '.pending-session')?.pending ?? owner?.pending;
     const ids = published?.timeline?.takes.map(t => t.id) ?? (owner ? [owner.name] : []);
-    const media = data.filter(row => row.content instanceof Blob);
+    const media = data.filter(row => row.content instanceof Blob).map(row => {
+      if (!row.parent) return row;
+      const prefix = row.parent + '.session.';
+      if (!row.name.startsWith(prefix)) throw new Error('Session outside owner deletion range.');
+      return { ...row, name: row.name.slice(prefix.length) };
+    });
     if (pending?.take.content) media.push(pending.take);
     if (published?.joined) media.push({ name: 'joined-' + ids.length, content: published.joined.content });
     const hash = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
@@ -198,7 +232,7 @@ async function inspect(page, other) {
         URL.revokeObjectURL(src);
       }
     }
-    return { ids, owner: owner?.name, pending: pending?.take.name, details, keys: [...byId.keys()],
+    return { ids, settings, owner: owner?.name, pending: pending?.take.name, details, keys: [...byId.keys()],
       children: media.filter(r => r.parent === owner?.name && r.parent).map(r => r.name),
       revision: byId.get(owner?.name + '.revision.txt')?.content };
   }, other);
@@ -207,15 +241,16 @@ async function inspect(page, other) {
 async function run(engine, mode) {
   const name = engine.name() + '-' + mode;
   const profile = await mkdtemp(join(process.env.BUILD_SCRATCH_DIR || tmpdir(), 'recorder-test-'));
-  const legacy = /^(legacy|joined)/.test(mode);
-  const joined = mode.startsWith('joined');
+  const separate = mode.startsWith('separate');
+  const legacy = /^(legacy|joined|separate)/.test(mode);
+  const joined = mode.startsWith('joined') || separate;
   const discard = mode.endsWith('discard');
   const control = mode === 'control';
   const upgrade = mode === 'upgrade';
   let uploads = 0;
   const errors = [];
   const evidence = {};
-  const sources = new Map(audio.map((data, i) => [clip(i), sha(Buffer.from(data, 'base64'))]));
+  const sources = new Map(audio.map((data, i) => [i ? clip(i) : other, sha(Buffer.from(data, 'base64'))]));
   let context, page, original, pending;
   let count = joined ? 2 : 1;
   async function launch(old = false) {
@@ -256,15 +291,21 @@ async function run(engine, mode) {
     assert.equal(ids.length, count);
     assert.equal(ids[0], original);
     if (legacy) assert.equal(result.revision, 'Saved revision.');
+    if (separate) {
+      assert(![...result.keys, ...result.settings].some(k => k.includes('-orphan.')));
+      assert(result.keys.includes(owner + '.session.' + clip(2) + '.revision.txt'));
+      assert(result.settings.includes('value:pro.session.' + owner + '.session.pro.session.' + clip(2) + '.fixture'));
+      assert(!result.settings.includes('value:pro.session.' + clip(2) + '.fixture'));
+    }
     if (waiting) pending ??= result.pending;
     assert.equal(result.pending, waiting ? pending : undefined);
     if (waiting) assert(pending && !ids.includes(pending));
-    assert.equal(result.keys.includes(owner + '.pending-session'), waiting && !legacy);
+    assert.equal(result.keys.includes(owner + '.pending-session'), waiting && (!legacy || separate));
     const expected = [...ids, other];
     if (waiting) expected.push(pending);
     if (count > 1) expected.push('joined-' + count);
     assert.deepEqual(Object.keys(details).sort(), expected.sort());
-    const staged = waiting && !legacy ? [pending] : [];
+    const staged = waiting && (!legacy || separate) ? [pending] : [];
     assert.deepEqual(children.sort(), [...ids.slice(1), ...staged].sort());
     for (const [id, media] of Object.entries(details)) {
       assert(media.size > 200 && media.played > .04);
@@ -282,13 +323,117 @@ async function run(engine, mode) {
   async function saved() {
     await page.getByText(new RegExp('Session ' + count + ' of ' + count)).first().waitFor();
   }
+  async function deleteFromMain() {
+    // Keep the old app loaded before the candidate stages any media. Both
+    // pages must share the same origin, IndexedDB and browser process.
+    const old = await context.newPage();
+    await old.route('**/*', async route => {
+      const u = new URL(route.request().url());
+      if (u.origin !== new URL(url).origin) return route.abort();
+      if (u.protocol === 'blob:') return route.continue();
+      return route.fulfill({ path: join(previous, u.pathname === '/' ? 'index.html' : u.pathname) });
+    });
+    await old.goto(url);
+    await button(old, 'Library').click();
+    await rows(old).first().click();
+    await button(old, 'More recording actions').waitFor();
+    const published = mode === 'main-delete-published';
+    const race = mode === 'main-delete-during-retry';
+    if (mode === 'main-delete-combined') {
+      await append(page, 911);
+      count++;
+      await saved();
+      await check('first-published');
+    }
+    await append(page, 1063, published ? undefined : 'publish');
+    if (published) {
+      count++;
+      await saved();
+      await ranges(page).last().click();
+      await button(page, 'Send audio and transcribe').click();
+      await button(page, 'Seek to 00:00.200').waitFor();
+    } else await button(page, 'Retry saving session').waitFor();
+    const staged = await check('before-delete', !published);
+    const child = published ? staged.ids.at(-1) : staged.pending;
+    const key = original + '.session.' + child;
+    assert(staged.keys.includes(key));
+    if (published) assert(staged.keys.includes(key + '.original.txt'));
+    if (race) {
+      // Delay delivery of the successful source read, without keeping its
+      // transaction open. The old tab can now delete before publication.
+      await page.evaluate(key => {
+        const read = IDBObjectStore.prototype.getAll;
+        IDBObjectStore.prototype.getAll = function (range, ...args) {
+          const request = read.call(this, range, ...args);
+          if (range?.lower === key && this.transaction.mode === 'readonly') {
+            IDBObjectStore.prototype.getAll = read;
+            request.addEventListener('success', () => {
+              const tx = this.transaction;
+              const done = tx.oncomplete;
+              tx.oncomplete = event => { window.resumeRetry = () => done.call(tx, event); };
+            });
+          }
+          return request;
+        };
+      }, key);
+      await button(page, 'Retry saving session').click();
+      await page.waitForFunction(() => !!window.resumeRetry);
+    }
+    await button(old, 'More recording actions').click();
+    await button(old, 'Recording info').press('Enter');
+    old.once('dialog', dialog => dialog.accept());
+    await button(old, /^Delete recording /).click();
+    await rows(old).nth(1).waitFor({ state: 'detached' });
+    async function absent(stage) {
+      const result = await inspect(page, other);
+      assert.deepEqual(result.keys, [other]);
+      assert.deepEqual(Object.keys(result.details), [other]);
+      assert.equal(result.details[other].digest, sources.get(other));
+      assert(!result.settings.some(key => key.includes(child) || key.includes(original)));
+      evidence[stage] = result;
+    }
+    await absent('immediate');
+    if (race) {
+      await page.evaluate(() => window.resumeRetry());
+      // The encoder may lose its source or the final write transaction may
+      // reject the stale owner. Either failure must leave storage unchanged.
+      await page.getByText('Earlier sessions are safe. Check free space and retry saving.').first().waitFor();
+      await absent('stale-retry');
+    }
+    await page.reload();
+    await button(page, 'Library').click();
+    await rows(page).first().waitFor();
+    await absent('reopened');
+    await context.close();
+    await launch();
+    await absent('restart');
+    await writeFile(join(out, name + '.json'), JSON.stringify(evidence, null, 2));
+    assert.deepEqual(errors, []);
+    console.log(name, 'PASS');
+  }
   try {
     await launch(upgrade);
     if (!legacy) {
       await capture(page, 413);
       await page.waitForFunction(async () => (await window.saved()).some(row => row.content instanceof Blob));
     }
-    await seed(page, legacy, joined);
+    await seed(page, legacy, joined, separate);
+    if (separate && !discard) {
+      await page.evaluate(() => sessionStorage.setItem('fail-upgrade', '1'));
+      await page.reload();
+      await button(page, 'Library').click();
+      await page.getByText(/Some earlier sessions could not be updated/).waitFor();
+      await rows(page).nth(1).waitFor();
+      const intact = await page.evaluate(async () => {
+        sessionStorage.removeItem('fail-upgrade');
+        return (await window.saved()).map(row => row.name);
+      });
+      for (const id of [clip(2), clip(3), clip(2) + '.revision.txt']) {
+        assert(intact.includes(id));
+        assert(!intact.includes(clip(1) + '.session.' + id));
+      }
+      evidence.abortedUpgrade = intact;
+    }
     if (upgrade) {
       await check('main');
       await context.close();
@@ -297,6 +442,7 @@ async function run(engine, mode) {
     await open(page);
     if (!legacy) {
       await check('original');
+      if (mode.startsWith('main-delete-')) return await deleteFromMain();
       if (upgrade) {
         await append(page, 568, 'stage');
         await open(page);
@@ -387,6 +533,10 @@ async function run(engine, mode) {
     await launch();
     const remaining = await inspect(page, other);
     assert.deepEqual(remaining.keys, [other]);
+    if (separate) {
+      assert(remaining.settings.includes('value:pro.session.' + other + '.fixture'));
+      assert(!remaining.settings.some(k => [1, 2, 3].some(i => k.includes(clip(i)))));
+    }
     assert.equal(remaining.details[other].digest, sources.get(other));
     evidence.deleted = remaining;
     await writeFile(join(out, name + '.json'), JSON.stringify(evidence, null, 2));
@@ -402,5 +552,5 @@ async function run(engine, mode) {
 }
 
 const modes = cases.length ? cases : ['discard', 'retry', 'control', 'legacy-discard', 'legacy-retry',
-  'joined-discard', 'joined-retry', ...(previous ? ['upgrade'] : [])];
+  'joined-discard', 'joined-retry', 'separate-discard', 'separate-retry', ...(previous ? ['upgrade', 'main-delete-published', 'main-delete-pending', 'main-delete-combined', 'main-delete-during-retry'] : [])];
 for (const engine of [webkit, chromium]) for (const mode of modes) await run(engine, mode);

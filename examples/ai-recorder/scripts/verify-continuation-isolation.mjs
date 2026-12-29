@@ -59,7 +59,9 @@ async function snapshot(page, names) {
     const request = db.transaction('files').objectStore('files').getAll();
     const all = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
     db.close();
-    const entries = all.filter(row => !names || names.some(id => row.name === id || row.name.startsWith(id + '.')));
+    // Compare logical session IDs across upgrades from the early inline layout.
+    const entries = all.map(row => ({ ...row, name: row.name.split('.session.').at(-1) }))
+      .filter(row => !names || names.some(id => row.name === id || row.name.startsWith(id + '.')));
     for (const row of entries) {
       for (const value of [row, row.joined]) if (value?.content instanceof Blob) {
         const bytes = new Uint8Array(await value.content.arrayBuffer());

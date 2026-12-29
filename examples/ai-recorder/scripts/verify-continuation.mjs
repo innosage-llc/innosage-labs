@@ -102,7 +102,7 @@ try {
         const published = byName.get(r.name + '.joined-sessions') ?? r;
         const pending = byName.get(r.name + '.pending-session')?.pending ?? r.pending;
         if (pending) {
-          const staged = byName.get(pending.take.name);
+          const staged = byName.get(r.name + '.session.' + pending.take.name);
           if (staged?.parent !== r.name || !staged.content.size) throw new Error('Pending media missing.');
         }
         return {

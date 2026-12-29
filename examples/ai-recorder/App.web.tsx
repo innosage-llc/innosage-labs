@@ -73,7 +73,7 @@ function RecorderWebScreen() {
   const [destination, setDestination] = useState<RootDestination>('record');
   const [showPro, setShowPro] = useState(false);
   const [notice, setNotice] = useState('');
-  const [libraryNotice, setLibraryNotice] = useState<LocalNotice>();
+  const [noticeForLibrary, setLibraryNotice] = useState<LocalNotice>();
   const [detailError, setDetailError] = useState('');
   const [serviceLabel, setServiceLabel] = useState<string>();
   const [serviceState, setServiceState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -92,7 +92,12 @@ function RecorderWebScreen() {
     refresh,
     start,
     stop,
+    upgradeIncomplete,
   } = useMeetingAudio();
+  const libraryNotice: LocalNotice | undefined = noticeForLibrary ?? (upgradeIncomplete ? {
+    text: 'Some earlier sessions could not be updated. Close older Recorder tabs, check free space and reload before deleting a recording.',
+    tone: 'error',
+  } : undefined);
   const [, renderVideo] = useReducer(n => n + 1, 0);
   const [video] = useState(() => new VideoSession(mobileCamera(), renderVideo, () => {
     void refresh().catch(() => setLibraryNotice({ text: 'Could not refresh Library status.', tone: 'error' }));
