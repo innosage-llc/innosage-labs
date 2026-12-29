@@ -11,7 +11,9 @@ import { forgetDraftDocuments } from './draftDocumentStore';
 import { forgetLocalCapture } from './finalizedCapture';
 import { recordingMarkerSuffix } from './recordingMarkers';
 
-type RemoveSessions = (owner: string) => Promise<void>;
+type RemoveSessions = ((owner: string) => Promise<void>) & {
+  recoverChild?: (id: string) => Promise<boolean>;
+};
 const markerSuffix = '.delete-pending';
 const sidecars = ['.name', '.subtitle-offset-ms', '.capture.json', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json', recordingMarkerSuffix];
 
@@ -103,11 +105,19 @@ export async function recoverRecordingDeletions(recordings: Directory, removeSes
   if (!recordings.exists) return;
   let failed = false;
   for (const marker of recordings.list()) {
-    if (!(marker instanceof File) || !marker.name.endsWith(markerSuffix)) continue;
+    if (!(marker instanceof File) || !marker.exists || !marker.name.endsWith(markerSuffix)) continue;
     const filename = marker.name.slice(0, -markerSuffix.length);
     if (!verifiedName(filename)) continue;
-    try { await deleteLocalRecording(new File(recordings, filename), recordings, undefined, removeSessions); }
-    catch { failed = true; }
+    try {
+      if (await removeSessions?.recoverChild?.(filename)) continue;
+      // A caller without the continuation adapter cannot decide whether a
+      // child cleanup marker conflicts with a newer published timeline.
+      const joins = new Directory(Paths.document, 'recorder-joins');
+      if (['.intent', '.published'].some(ext => new File(joins, filename + ext).exists)) {
+        throw new Error('Session cleanup requires its recording owner.');
+      }
+      await deleteLocalRecording(new File(recordings, filename), recordings, undefined, removeSessions);
+    } catch { failed = true; }
   }
   if (failed) throw new Error('Could not finish a recording deletion.');
 }

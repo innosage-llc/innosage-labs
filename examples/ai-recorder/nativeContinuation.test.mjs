@@ -10,11 +10,15 @@ import * as interview from './ui/interviewLibraryModel.ts';
 // entries to cover cold launch, changed listing order and stale UI closures.
 function fixture(os) {
   const data = new Map();
-  const state = { reverse: false, noSpace: false, failJoin: false };
+  const state = { reverse: false, noSpace: false, failJoin: false, failCleanup: false };
   class File {
     constructor(parent, name) { this.uri = name ? parent.uri + '/' + name : parent; }
     get name() { return this.uri.split('/').at(-1); }
     get exists() { return data.has(this.uri); }
+    get parentDirectory() { return new Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
+    create() { this.writeSync(''); }
+    async text() { return this.textSync(); }
+    async write(value) { this.writeSync(value); }
     get size() { return data.get(this.uri)?.length ?? 0; }
     get lastModified() { return Number(data.get(this.uri)); }
     textSync() { return data.get(this.uri); }
@@ -54,12 +58,23 @@ function fixture(os) {
       listVideos: async () => videoEntries,
       removeVideo: async id => { movie(id).delete(); return true; },
       async joinRecording(inputs, output) {
+        state.onJoin?.();
         new File(output).writeSync(inputs.map(uri => new File(uri).textSync()).join('|'));
         if (state.failJoin) throw Error('Interrupted render');
         return inputs.map(() => 1500);
       },
     }) },
-    './recordingDeletion': { deleteLocalRecording: async f => f.delete() },
+    'expo-secure-store': {
+      getItemAsync: async () => null,
+      deleteItemAsync: async () => { if (state.failCleanup) throw Error('Secure storage unavailable'); },
+    },
+    './recordingMarkers': { recordingMarkerSuffix: '.markers.json' },
+    './meetingTransfer': { clearMeetingShares: async () => {} },
+    './transcriptTransfer': { forgetLocalTranscriptShares: async () => {} },
+    './transcriptCompletion': { inCompletionLane: async (_key, action) => action() },
+    './draftDocumentStore': { forgetDraftDocuments: async () => {} },
+    './savedRecordingDocuments': { savedSummaryFiles: () => [] },
+    './ProClient': {},
     './recordingShare': { forgetLocalAudioShares: async () => {} },
     './continuation': continuation, './ui/interviewLibraryModel': interview,
   };
@@ -73,6 +88,10 @@ function fixture(os) {
     return api;
   }
   const adapter = deps['./finalizedCapture'] = load('./finalizedCapture.' + os);
+  const deletion = deps['./recordingDeletion'] = load('./recordingDeletion.native');
+  const folder = new Directory(document, 'recordings');
+  folder.create();
+  const recover = () => deletion.recoverRecordingDeletions(folder, api.removeContinuations);
   let api;
   const restart = () => { api = load('./nativeContinuation'); return api; };
   restart();
@@ -88,7 +107,7 @@ function fixture(os) {
   }
   const choices = () => api.pendingChoices(api.scanContinuations(), videoEntries);
   const saved = parent => api.scanContinuations().timelines.get(parent.takes[0].id);
-  return { adapter, restart, root, stop, intent, stopped, audio, file, movie, videoEntries, choices, saved, state };
+  return { adapter, restart, recover, root, stop, intent, stopped, audio, file, movie, videoEntries, choices, saved, state };
 }
 
 for (const os of ['android','ios']) {
@@ -198,3 +217,100 @@ test('an older stopped B is appended only by explicit fresh choice, preserving A
   assert.equal(cold.playbackFile(f.saved(parent)).textSync(), 'A|C|B');
   assert.deepEqual(f.choices(), []);
 });
+
+for (const os of ['ios','android']) {
+  for (const retry of ['cold','manual']) test(os + ' interrupted discard allows only cleanup retry, ' + retry, async () => {
+    const f = fixture(os);
+    const api = f.restart();
+    const parent = f.root('A');
+    const other = f.root('other');
+    const id = parent.takes[0].id;
+    const mark = f.audio(id + '.markers.json');
+    mark.writeSync('kept');
+    const b = api.reserveTake(parent);
+    f.audio(b.id).writeSync('B');
+    f.state.failJoin = true;
+    await assert.rejects(api.publishTake(b), /Interrupted/);
+    f.state.failJoin = false;
+    const [old] = f.choices();
+    f.state.failCleanup = true;
+    const discarding = api.abandonTake(b, old);
+    const stale = api.publishTake(b, old);
+    await assert.rejects(discarding, /Secure storage/);
+    await assert.rejects(stale, /Recording changed/);
+    const tombstone = f.file('recorder-joins', b.id + '.discard');
+    const marker = f.audio(b.id + '.delete-pending');
+    assert(tombstone.exists && marker.exists && f.audio(b.id).exists);
+    assert.throws(() => api.reserveTake(parent));
+    const cold = f.restart();
+    await assert.rejects(f.recover(), /recording deletion/);
+    assert(f.choices()[0].discarding);
+    await assert.rejects(cold.publishTake(b, f.choices()[0]));
+    await assert.rejects(cold.publishTake(b));
+    // A legacy failed discard can have only the generic deletion marker.
+    tombstone.delete();
+    assert(f.choices()[0].discarding);
+    await assert.rejects(cold.publishTake(b, old));
+    f.state.failCleanup = false;
+    if (retry === 'manual') await cold.abandonTake(b, f.choices()[0]);
+    await f.recover();
+    await f.recover();
+    assert(!marker.exists && !tombstone.exists && !f.audio(b.id).exists && !f.intent(b.id).exists);
+    assert.deepEqual(f.choices(), []);
+    const c = cold.reserveTake(parent);
+    f.audio(c.id).writeSync('C');
+    await cold.publishTake(c);
+    assert.equal(cold.playbackFile(f.saved(parent)).textSync(), 'A|C');
+    assert.equal(f.audio(other.takes[0].id).textSync(), 'other');
+    assert.equal(mark.textSync(), 'kept');
+  });
+
+  for (const reverse of [false, true]) test(os + ' preserves a published source on legacy child cleanup, whole delete wins, reverse=' + reverse, async () => {
+    const f = fixture(os);
+    const api = f.restart();
+    const parent = f.root('A');
+    const other = f.root('other');
+    const owner = parent.takes[0].id;
+    const b = api.reserveTake(parent);
+    f.audio(b.id).writeSync('B');
+    const [old] = f.choices();
+    await api.publishTake(b);
+    const marker = f.audio(b.id + '.delete-pending');
+    marker.writeSync(b.id);
+    f.state.reverse = reverse;
+    const cold = f.restart();
+    await f.recover();
+    await f.recover();
+    assert(!marker.exists && f.audio(b.id).exists);
+    await assert.rejects(cold.abandonTake(b, old));
+    assert.throws(() => cold.discardOnStop(b.id));
+    const c = cold.reserveTake(f.saved(parent));
+    f.audio(c.id).writeSync('C');
+    await cold.publishTake(c);
+    marker.writeSync(b.id);
+    await f.recover();
+    assert.equal(f.audio(b.id).textSync(), 'B');
+    assert.equal(cold.playbackFile(f.saved(parent)).textSync(), 'A|B|C');
+    marker.writeSync(b.id);
+    f.audio(owner + '.delete-pending').writeSync('Delete all');
+    await f.recover();
+    await f.recover();
+    assert(!marker.exists && !f.audio(owner).exists && !f.audio(b.id).exists && !f.audio(c.id).exists);
+    assert.equal(f.audio(other.takes[0].id).textSync(), 'other');
+    assert.equal(f.saved(parent), undefined);
+  });
+
+  test(os + ' a discard arriving mid-render prevents publication', async () => {
+    const f = fixture(os);
+    const api = f.restart();
+    const parent = f.root('A');
+    const b = api.reserveTake(parent);
+    f.audio(b.id).writeSync('B');
+    f.state.onJoin = () => api.discardOnStop(b.id);
+    await assert.rejects(api.publishTake(b), /Recording changed/);
+    assert.equal(f.saved(parent), undefined);
+    assert(f.choices()[0].discarding);
+    await api.abandonTake(b, f.choices()[0]);
+    assert.equal(f.audio(parent.takes[0].id).textSync(), 'A');
+  });
+}

@@ -91,8 +91,8 @@ function stoppedAudio(id: string) {
 // An intent by itself may be a cancelled permission prompt. A stopped iOS
 // file can still be in ExpoAudio if the move failed before Library refresh.
 export function pendingChoices(index: LibraryIndex, videos: readonly InterviewVideo[] = []): PendingChoice[] {
-  return index.pending.filter(({ id, parent }) => parent.mode === 'audio'
-    ? stoppedAudio(id) : videos.some(video => video.id === id))
+  return index.pending.filter(({ id, parent }) => wantsDiscard(id) || (parent.mode === 'audio'
+    ? stoppedAudio(id) : videos.some(video => video.id === id)))
     .sort((a, b) => b.recordedAt - a.recordedAt || a.id.localeCompare(b.id))
     .map(attempt => ({
       attempt, latest: index.timelines.get(attempt.parent.takes[0].id) ?? attempt.parent,
@@ -105,7 +105,7 @@ export function reserveTake(parent: Timeline): Attempt {
   const root = parent.takes[0].id;
   const index = scanContinuations();
   if (index.ambiguous.has(root) || index.pending.some(item => item.parent.takes[0].id === root &&
-    parent.mode === 'audio' && stoppedAudio(item.id))) throw new Error('Finish the previous session first.');
+    (wantsDiscard(item.id) || parent.mode === 'audio' && stoppedAudio(item.id)))) throw new Error('Finish the previous session first.');
   folder.create({ idempotent: true });
   const recordedAt = Date.now();
   const stamp = new Date(recordedAt).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
@@ -128,10 +128,23 @@ export function transcriptFile(timeline: Timeline, index: number) {
   return timeline.mode === 'audio' ? audio(take.id) : new File(videoAudio, interviewAudioFilename(take.id));
 }
 
-export function discardOnStop(id: string) {
-  receipt(id, '.discard').create({ overwrite: true });
+function commitDiscard(id: string) {
+  const marker = receipt(id, '.discard');
+  if (!marker.exists) marker.create();
 }
-export function wantsDiscard(id: string) { return receipt(id, '.discard').exists; }
+
+export function discardOnStop(id: string) {
+  const item = scanContinuations().owners.get(id);
+  if (!item) throw new Error('Recording changed.');
+  verifyAttempt(item);
+  commitDiscard(id);
+}
+
+const deleting = (id: string) => new File(audioFolder, id + '.delete-pending');
+export function wantsDiscard(id: string) {
+  // An interrupted discard by an older build may have only the audio marker.
+  return receipt(id, '.discard').exists || (id.endsWith('.m4a') && deleting(id).exists);
+}
 
 // Snapshot the selection that was actually displayed. Never resolve an action
 // by list position, even after a restart or another successful save.
@@ -146,7 +159,7 @@ function verifyAttempt(attempt: Attempt, choice?: PendingChoice) {
       !latest || index.ambiguous.has(root) || !prefix(parent, latest) ||
       receipt(id, '.published').exists || index.owners.has(root) ||
       [...index.owners.values()].some(other => other.parent.takes.some(take => take.id === id)) ||
-      (parent.mode === 'audio' && (!audio(root).exists || new File(audioFolder, root + '.delete-pending').exists)) ||
+      (parent.mode === 'audio' && (!audio(root).exists || deleting(root).exists)) ||
       (choice && (JSON.stringify(choice.latest) !== JSON.stringify(latest) ||
         choice.discarding !== wantsDiscard(id)))) throw new Error('Recording changed.');
   return latest;
@@ -163,29 +176,73 @@ function inOwnerLane(root: string, run: () => Promise<void>): Promise<void> {
 }
 
 export function abandonTake(attempt: Attempt, choice?: PendingChoice) {
-  return inOwnerLane(attempt.parent.takes[0].id, async () => {
-    const { id, parent } = attempt;
+  return inOwnerLane(attempt.parent.takes[0].id, () => discardAttempt(attempt, choice));
+}
+
+async function discardAttempt(attempt: Attempt, choice?: PendingChoice) {
+  const { id, parent } = attempt;
+  verifyAttempt(attempt, choice);
+  if (parent.mode === 'audio') {
+    if (choice && !wantsDiscard(id) && !stoppedAudio(id)) throw new Error('Recording changed.');
+    if (audio(id).exists && Platform.OS === 'ios' && hasStoppedCapture(id)) throw new Error('Recording changed.');
+    // Commit *before* touching files or secure storage. Once committed this
+    // intent can only finish cleanup, even if the next write fails.
+    commitDiscard(id);
+    if (audio(id).exists || deleting(id).exists) await deleteLocalRecording(audio(id), audioFolder);
+    else forgetLocalCapture(id);
+  } else {
+    const uri = await camera().savedVideoUri(id);
+    if (choice && ((!uri && !wantsDiscard(id)) || !await camera().savedVideoUri(parent.takes[0].id))) {
+      throw new Error('Recording changed.');
+    }
     verifyAttempt(attempt, choice);
-    if (parent.mode === 'audio') {
-      if (choice && !stoppedAudio(id)) throw new Error('Recording changed.');
-      if (audio(id).exists && Platform.OS === 'ios' && hasStoppedCapture(id)) throw new Error('Recording changed.');
-      if (audio(id).exists) await deleteLocalRecording(audio(id), audioFolder);
-      else forgetLocalCapture(id);
-    } else {
-      const uri = await camera().savedVideoUri(id);
-      if (choice && (!uri || !await camera().savedVideoUri(parent.takes[0].id))) throw new Error('Recording changed.');
-      verifyAttempt(attempt, choice);
-      if (uri && !await camera().removeVideo(id)) throw new Error('Could not remove this attempt.');
-    }
-    for (const file of [joined(id), receipt(id, '.started'), receipt(id, '.discard'), receipt(id, '.writing'), receipt(id, '.intent')]) {
-      if (file.exists) file.delete();
-    }
-  });
+    commitDiscard(id);
+    if (uri && !await camera().removeVideo(id)) throw new Error('Could not remove this attempt.');
+  }
+  // The intent is removed before its tombstone. There is no retryable save
+  // between deleting the source and finishing an interrupted cleanup.
+  for (const file of [joined(id), receipt(id, '.started'), receipt(id, '.writing'), receipt(id, '.intent'), receipt(id, '.discard')]) {
+    if (file.exists) file.delete();
+  }
 }
 
 export function removeContinuations(root: string) {
   return inOwnerLane(root, () => removeOwnedTakes(root));
 }
+
+// Resolve a child marker under its *owner's* lock before generic deletion
+// takes a file completion lock. Whole-recording deletion always wins and
+// explicitly deletes each child, irrespective of directory enumeration order.
+removeContinuations.recoverChild = async (id: string): Promise<boolean> => {
+  const index = scanContinuations();
+  const attempt = index.owners.get(id);
+  if (!attempt) {
+    if (receipt(id, '.intent').exists || receipt(id, '.published').exists ||
+        [...index.timelines.values()].some(t => t.takes.slice(1).some(take => take.id === id))) {
+      throw new Error('Recording ownership is unclear.');
+    }
+    return false;
+  }
+  const root = attempt.parent.takes[0].id;
+  await inOwnerLane(root, async () => {
+    const marker = deleting(id);
+    if (!marker.exists || deleting(root).exists) return;
+    const current = scanContinuations();
+    if (JSON.stringify(current.owners.get(id)) !== JSON.stringify(attempt) || current.ambiguous.has(root)) {
+      throw new Error('Recording changed.');
+    }
+    if (current.timelines.get(root)?.takes.some(take => take.id === id)) {
+      // Legacy conflict: a failed child discard was followed by a successful
+      // append. Clear only stale cleanup markers, never the committed source.
+      const discard = receipt(id, '.discard');
+      if (discard.exists) discard.delete();
+      marker.delete();
+      return;
+    }
+    await discardAttempt(attempt);
+  });
+  return true;
+};
 
 async function removeOwnedTakes(root: string) {
   const { owners } = scanContinuations();
@@ -256,6 +313,7 @@ async function render(attempt: Attempt, choice?: PendingChoice) {
   const writing = receipt(id, '.writing');
   writing.writeSync(JSON.stringify(timeline));
   verifyAttempt(attempt, choice);
+  if (wantsDiscard(id)) throw new Error('Recording changed.');
   writing.moveSync(receipt(id, '.published'));
   const previous = playbackFile(parent);
   // Only the superseded export is disposable. Never edit or delete a source.
