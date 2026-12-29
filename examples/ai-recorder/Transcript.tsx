@@ -1463,6 +1463,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   </ScrollView>;
   const sendSheet = sending && workspace ? <MeetingShare source={{
     uri: videoDetail && !recording.exists ? undefined : recording.uri,
+    web: handoff ? { owner: sessions?.timeline.takes[0].id ?? recording.name, id: range?.id ?? recording.name, handoff } : undefined,
     clip: range && workspace.clip ? { id: range.id, createdAt: range.recordedAt, durationMs: range.durationMs,
       hasAudio: range.hasAudio } : workspace.clip,
     duration: range ? range.durationMs / 1000 : workspace.clip ? workspace.clip.durationMs / 1000

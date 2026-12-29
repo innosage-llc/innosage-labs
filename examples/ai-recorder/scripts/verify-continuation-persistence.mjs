@@ -92,15 +92,35 @@ function setup() {
   Object.defineProperty(navigator, 'canShare', { value: () => false, configurable: true });
 }
 
-async function seed(page, legacy, joined, separate) {
+// Inject distinct original MP4 views only into the isolated synthetic
+// fixture, then use the app's own retry path to render the combined item.
+async function videoInputs(mode, name) {
+  const views = mode === 'session-camera' ? ['camera'] : ['camera', 'screen'];
+  return Promise.all([1, 2].map(async i => {
+    const result = {};
+    for (const view of views) {
+      const file = join(out, name + '-' + view + '-' + i + '.mp4');
+      const color = (view === 'screen' ? ['yellow', 'lime'] : ['red', 'blue'])[i - 1];
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=' + color + ':s=192x108:r=12:d=3',
+        '-i', join(out, i + '.m4a'), '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-threads', '1',
+        '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-shortest', file]);
+      result[view] = await readFile(file, 'base64');
+    }
+    return result;
+  }));
+}
+
+async function seed(page, legacy, joined, separate, videos) {
   await page.waitForFunction(async () => (await indexedDB.databases()).some(x => x.name === 'innosage.audio-recorder'));
-  await page.evaluate(async ({ ids, audio, combined, legacy, joined, separate }) => {
+  await page.evaluate(async ({ ids, audio, combined, legacy, joined, separate, videos }) => {
     const db = await window.library();
     const tx = db.transaction(['files', 'settings'], 'readwrite');
     const files = tx.objectStore('files');
     const add = row => files.add(row, row.name);
     const blob = value => new Blob([Uint8Array.from(atob(value), x => x.charCodeAt(0))], { type: 'audio/mp4' });
-    const item = i => ({ name: ids[i], content: blob(audio[i]), recordedAt: +ids[i].split('-')[1],
+    const item = i => ({ name: ids[i], content: blob(audio[i]),
+      ...(videos && i ? { videos: Object.fromEntries(Object.entries(videos[i - 1])
+        .map(([key, data]) => [key, new Blob([blob(data)], { type: 'video/mp4' })])) } : {}), recordedAt: +ids[i].split('-')[1],
       durationMillis: i === 1 ? 2400 : 1650 });
     add({ ...item(0), label: 'Untouched' });
     if (legacy) {
@@ -139,7 +159,7 @@ async function seed(page, legacy, joined, separate) {
     }
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
     db.close();
-  }, { ids: audio.map((_, i) => i ? clip(i) : other), audio, legacy, joined, combined, separate });
+  }, { ids: audio.map((_, i) => i ? clip(i) : other), audio, legacy, joined, combined, separate, videos });
 }
 
 async function capture(page, tone, fault) {
@@ -238,10 +258,29 @@ async function inspect(page, other) {
   }, other);
 }
 
+// Compare both synthetic tones on decoded PCM, independent of file labels.
+function measureTones(bytes, second = 911) {
+  const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-ac', '1', '-ar', '48000', '-f', 's16le', '-'], { input: bytes });
+  const count = 24000;
+  assert(pcm.length >= count * 2);
+  const start = Math.floor((pcm.length / 2 - count) / 2);
+  return [413, second].map(hz => {
+    let a = 0, b = 0;
+    for (let n = 0; n < count; n++) {
+      const angle = 2 * Math.PI * n * hz / 48000;
+      const sample = pcm.readInt16LE((start + n) * 2) / 32768;
+      a += sample * Math.cos(angle);
+      b += sample * Math.sin(angle);
+    }
+    return Math.hypot(a, b) / count;
+  });
+}
+
 async function run(engine, mode) {
   const name = engine.name() + '-' + mode;
   const profile = await mkdtemp(join(process.env.BUILD_SCRATCH_DIR || tmpdir(), 'recorder-test-'));
   const guard = mode.startsWith('guard-');
+  const videos = ['session-camera', 'session-paired'].includes(mode) ? await videoInputs(mode, name) : undefined;
   const separate = mode.startsWith('separate');
   const legacy = /^(legacy|joined|separate)/.test(mode);
   const joined = mode.startsWith('joined') || separate;
@@ -258,7 +297,7 @@ async function run(engine, mode) {
     context = await engine.launchPersistentContext(profile, { headless: true,
       ...(engine === chromium ? { channel: 'chrome' } : {}), viewport: { width: 1432, height: 940 } });
     await context.addInitScript(setup);
-    if (guard) await context.addInitScript(() => { window.BroadcastChannel = undefined; });
+    if (guard || (mode.startsWith('session-') && !mode.endsWith('-notify'))) await context.addInitScript(() => { window.BroadcastChannel = undefined; });
     page = await context.newPage();
     page.setDefaultTimeout(12000);
     page.on('pageerror', error => errors.push(error.message));
@@ -325,6 +364,206 @@ async function run(engine, mode) {
   async function saved() {
     await page.getByText(new RegExp('Session ' + count + ' of ' + count)).first().waitFor();
   }
+  async function sessionTransfer() {
+    if (videos) await button(page, 'Retry saving session').click();
+    else await append(page, 911);
+    count++;
+    await saved();
+    const { ids, details } = await check('joined');
+    const [owner, child] = ids;
+    const second = owner + '.session.' + child;
+    await page.evaluate(async keys => {
+      const db = await window.library();
+      const tx = db.transaction('files', 'readwrite');
+      keys.forEach((key, i) => {
+        const label = i ? 'Bravo' : 'Alpha';
+        const save = (suffix, content) => {
+          const name = key + suffix;
+          tx.objectStore('files').put({ name, content }, name);
+        };
+        save('.original.txt', '[00:00.100 - 00:00.700] ' + label + ' spoken.');
+        save('.revision.txt', label + ' edited.');
+      });
+      db.close();
+      await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+    }, [owner, second]);
+    await open(page);
+    await page.evaluate(() => Object.defineProperty(navigator, 'share', { configurable: true, value: undefined }));
+    const download = async label => {
+      const [file] = await Promise.all([page.waitForEvent('download'), button(page, label).click()]);
+      return file.path();
+    };
+    if (videos) {
+      const both = 'screen' in videos[0];
+      const whole = await download(both ? 'Download both' : 'Download video');
+      const expected = await page.evaluate(async () => {
+        const views = (await window.saved()).find(row => row.joined)?.joined.videos;
+        return Promise.all(Object.values(views).filter(Boolean).map(async view => {
+          const hash = await crypto.subtle.digest('SHA-256', await view.arrayBuffer());
+          return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, '0')).join('');
+        }));
+      });
+      const actual = both ? execFileSync('unzip', ['-Z1', whole], { encoding: 'utf8' }).trim().split('\n')
+        .map(key => sha(execFileSync('unzip', ['-p', whole, key]))) : [sha(await readFile(whole))];
+      assert.deepEqual(actual.sort(), expected.sort());
+      evidence.whole = actual;
+    } else {
+      const whole = await download('Share recording');
+      assert.equal(sha(await readFile(whole)), details['joined-2'].digest);
+    }
+    await page.evaluate(() => {
+      window.shares = [];
+      Object.defineProperties(navigator, {
+        canShare: { configurable: true, value: () => true },
+        share: { value: async ({ files }) => window.shares.push(files) },
+      });
+    });
+    async function select(i) {
+      await ranges(page).nth(i).click();
+      await page.getByText(new RegExp('Session ' + (i + 1) + ' of ' + count)).first().waitFor();
+      await button(page, 'More recording actions').click();
+      await page.getByText('Send this session to AI', { exact: true }).press('Enter');
+      await button(page, 'Download files').waitFor();
+      await page.waitForTimeout(450);
+      assert(await button(page, 'Share files').isVisible());
+      if (videos) await page.getByRole('switch', { name: 'Audio', exact: true }).last().press('Space');
+      await page.getByRole('switch', { name: 'Saved revision', exact: true }).last().press('Space');
+    }
+    const downloads = [];
+    page.on('download', file => downloads.push(file.suggestedFilename()));
+    if (mode === 'session-send' || videos) {
+      for (const [i, id] of ids.entries()) {
+        await select(i);
+        await button(page, 'Share files').click();
+        await page.waitForFunction(n => window.shares.length === n, i + 1);
+        const shared = await page.evaluate(async () => Promise.all(window.shares.at(-1).map(async file => {
+          const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+          return [file.name, Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, '0')).join('')];
+        })));
+        const zip = await download('Download files');
+        const names = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n');
+        const media = names.find(n => /^audio\.(m4a|webm|ogg)$/.test(n));
+        assert(media);
+        const views = Object.entries(videos?.[i] ?? {});
+        assert.deepEqual(names.sort(), [media, 'meeting.txt', 'revision.txt', 'subtitles.srt',
+          ...views.map(([key]) => key + '.mp4')].sort());
+        const files = names.map(key => [key, execFileSync('unzip', ['-p', zip, key])]);
+        assert.deepEqual(shared.sort(), files.map(([key, bytes]) => [key, sha(bytes)]));
+        for (const [key, data] of views) {
+          const bytes = files.find(([name]) => name === key + '.mp4')[1];
+          assert.equal(sha(bytes), sha(Buffer.from(data, 'base64')));
+        }
+        for (const [, bytes] of files.filter(([key]) => /\.(txt|srt)$/.test(key))) {
+          assert.match(bytes.toString(), i ? /Bravo/ : /Alpha/);
+          assert.doesNotMatch(bytes.toString(), i ? /Alpha/ : /Bravo/);
+        }
+        const original = files[0][1];
+        assert.equal(sha(original), details[id].digest);
+        const signal = measureTones(original, videos ? 789 : 911);
+        assert(signal[i] > .03 && signal[1 - i] < signal[i] / 8, JSON.stringify(signal));
+        evidence['session' + (i + 1)] = { shared, signal };
+        await button(page, 'Close').click();
+      }
+      assert.equal(downloads.length, 2);
+      await check('afterShare');
+    } else {
+      await select(mode === 'session-delete-first' ? 0 : 1);
+      if (mode === 'session-missing') {
+        // Queue deletion of only the child after selection but before the
+        // final native handoff. A still-playable joined render is insufficient.
+        await page.evaluate(async key => {
+          const db = await window.library();
+          Object.defineProperty(navigator, 'canShare', { value: () => {
+            db.transaction('files', 'readwrite').objectStore('files').delete(key);
+            db.close();
+            return true;
+          } });
+        }, second);
+        await button(page, 'Share files').click();
+        await page.waitForFunction(async key => !(await window.saved()).some(r => r.name === key), second);
+      } else {
+        // Change the owner while the chooser is open or a real ZIP read is in flight.
+        const peer = await context.newPage();
+        await peer.route('**/*', route => new URL(route.request().url()).origin === new URL(url).origin
+          ? route.continue() : route.abort());
+        await peer.goto(url);
+        await button(peer, 'Library').click();
+        await rows(peer).first().click();
+        const changing = mode.startsWith('session-append');
+        const sharing = mode.includes('-share');
+        if (!changing) {
+          await button(peer, 'More recording actions').click();
+          await button(peer, 'Recording info').press('Enter');
+        }
+        if (!sharing) await page.evaluate(() => {
+          const stream = Blob.prototype.stream;
+          Blob.prototype.stream = function () {
+            const result = stream.call(this);
+            if (!this.name?.startsWith('audio.')) return result;
+            Blob.prototype.stream = stream;
+            const reader = result.getReader();
+            result.getReader = () => ({
+              read: async () => {
+                if (!window.resumeZip) await new Promise(resolve => { window.resumeZip = resolve; });
+                const part = await reader.read();
+                if (part.done) window.zipEnded = true;
+                return part;
+              },
+              releaseLock: () => reader.releaseLock(),
+            });
+            return result;
+          };
+        });
+        if (!sharing) {
+          await button(page, 'Download files').click();
+          await page.waitForFunction(() => !!window.resumeZip);
+        }
+        if (changing) {
+          await append(peer, 1063);
+          count++;
+          await peer.getByText(/Session 3 of 3/).first().waitFor();
+        } else {
+          peer.once('dialog', d => d.accept());
+          await button(peer, /^Delete recording /).click();
+          await rows(peer).first().waitFor();
+        }
+        if (sharing) {
+          // The menu was opened on generation two. A new generation must
+          // invalidate a Web Share handoff even if the owner still exists.
+          await button(page, 'Share files').evaluateAll(nodes => nodes[0]?.click());
+        } else {
+          await page.evaluate(() => window.resumeZip());
+          await page.waitForFunction(() => window.zipEnded);
+        }
+      }
+      await button(page, 'Download files').waitFor({ state: 'detached' });
+      await page.waitForTimeout(500);
+      assert.deepEqual(downloads, []);
+      assert.equal(await page.evaluate(() => window.shares.length), 0);
+      const left = await inspect(page, other);
+      evidence.blocked = { downloads: [...downloads], shares: await page.evaluate(() => window.shares.length), left };
+      if (mode.startsWith('session-delete')) assert.deepEqual(left.keys, [other]);
+      else if (mode.startsWith('session-append')) {
+        assert.deepEqual(left.ids.slice(0, 2), ids);
+        assert.equal(left.ids.length, 3);
+        await open(page);
+        await select(1);
+        const zip = await download('Download files');
+        const bytes = execFileSync('unzip', ['-p', zip, 'audio.*']);
+        assert.equal(sha(bytes), details[child].digest);
+        evidence.reopened = sha(bytes);
+      } else {
+        assert.equal(left.details[owner].digest, details[owner].digest);
+        assert.equal(left.details['joined-2'].digest, details['joined-2'].digest);
+      }
+      assert.equal(left.details[other].digest, sources.get(other));
+    }
+    assert.deepEqual(errors, []);
+    assert.equal(uploads, 0);
+    await writeFile(join(out, name + '.json'), JSON.stringify(evidence, null, 2));
+    console.log(name, 'PASS');
+  }
+
   async function staleDetail() {
     const single = mode.includes('single');
     const target = mode.split('-').at(-1);
@@ -568,11 +807,15 @@ async function run(engine, mode) {
   }
   try {
     await launch(upgrade);
-    if (!legacy) {
+    if (!legacy && !videos) {
       await capture(page, 413);
       await page.waitForFunction(async () => (await window.saved()).some(row => row.content instanceof Blob));
     }
-    await seed(page, legacy, joined, separate);
+    await seed(page, legacy || !!videos, joined, separate, videos);
+    if (videos) {
+      await open(page);
+      return await sessionTransfer();
+    }
     if (mode.startsWith('separate-missing-')) return await damagedPreview();
     if (mode === 'separate-retry') {
       await page.evaluate(() => sessionStorage.setItem('fail-upgrade', '1'));
@@ -598,6 +841,7 @@ async function run(engine, mode) {
     await open(page);
     if (!legacy) {
       await check('original');
+      if (mode.startsWith('session-')) return await sessionTransfer();
       if (mode.startsWith('main-delete-')) return await deleteFromMain();
       if (guard) {
         if (!mode.includes('single')) {
@@ -726,6 +970,8 @@ async function run(engine, mode) {
 
 const modes = cases.length ? cases : ['discard', 'retry', 'control', 'legacy-discard', 'legacy-retry',
   'joined-discard', 'joined-retry', 'separate-discard', 'separate-retry', 'separate-missing-discard', 'separate-missing-published',
+  'session-send', 'session-camera', 'session-paired', 'session-missing', 'session-delete-first', 'session-delete',
+  'session-append-zip', 'session-append-share', 'session-append-zip-notify', 'session-append-share-notify',
   'guard-single-play', 'guard-single-share', 'guard-joined-play', 'guard-joined-share', 'guard-joined-playing',
   'guard-joined-markdown', ...(previous ? ['upgrade', 'main-delete-published', 'main-delete-pending', 'main-delete-combined', 'main-delete-during-retry'] : [])];
 for (const engine of [webkit, chromium]) for (const mode of modes) await run(engine, mode);

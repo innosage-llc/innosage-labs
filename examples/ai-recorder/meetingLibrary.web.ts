@@ -224,6 +224,7 @@ export function mediaIdentity(entry: AudioEntry) {
     description(entry.content), description(entry.videos?.camera), description(entry.videos?.screen)]);
 }
 export class RecordingChanged extends Error {}
+export class IncompleteSession extends Error {}
 
 // Use the same serialization point as deletion. Schedule the final synchronous
 // browser action from the read callback. Encoding, ZIP preparation and system
@@ -248,10 +249,17 @@ export async function withSavedMedia<T>(uri: string, expected: string, use: (ent
         if (!entry || entry.parent) throw new RecordingChanged();
         const playback = entry.joined ? { ...entry, ...entry.joined } : entry;
         if (mediaIdentity(playback) !== expected) throw new RecordingChanged();
-        if (child) {
-          const take = child.result ?? earlier?.result;
-          if (take?.parent !== name || !(take.content instanceof Blob) ||
-              !entry.timeline?.takes.some(take => take.id === source)) throw new RecordingChanged();
+        if (source && (child || entry.timeline)) {
+          // A usable render does not prove that a selected source is still
+          // available. Check every required component at the point of release.
+          const take = child ? child.result ?? earlier?.result : entry;
+          const key = child?.result ? sourceKey(name, source) : source;
+          const timeline = entry.timeline;
+          if (!timeline?.takes.some(item => item.id === source)) throw new RecordingChanged();
+          const present = (blob: unknown) => blob instanceof Blob && blob.size > 0;
+          if (take?.name !== key || (child && take.parent !== name) || !present(take.content) ||
+              (timeline.mode !== 'audio' && !present(take.videos?.camera)) ||
+              (timeline.mode === 'screen-camera' && !present(take.videos?.screen))) throw new IncompleteSession();
         }
         resolve(use(playback));
       } catch (error) { reject(error); }

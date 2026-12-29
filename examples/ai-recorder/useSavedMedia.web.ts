@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { transaction } from './browserDatabase.web';
-import { fileNameFromURI, mediaIdentity, RecordingChanged, withSavedMedia } from './meetingLibrary.web';
+import { fileNameFromURI, IncompleteSession, mediaIdentity, RecordingChanged, withSavedMedia } from './meetingLibrary.web';
 import type { MediaHandoff } from './ui/reader-controls';
 
 type Media = Parameters<typeof mediaIdentity>[0];
@@ -20,9 +20,9 @@ export function useSavedMedia(uri: string, close: () => void, pause: () => void,
     callbacks.current.pause();
     callbacks.current.close();
   }
-  function unavailable() {
+  function unavailable(message = 'Could not check browser storage. Try again.') {
     callbacks.current.pause();
-    callbacks.current.notice('Could not check browser storage. Try again.');
+    callbacks.current.notice(message);
   }
   useEffect(() => {
     active.current = true;
@@ -70,6 +70,9 @@ export function useSavedMedia(uri: string, close: () => void, pause: () => void,
     } catch (error) {
       if (!started && active.current && current.current === expected) {
         if (error instanceof RecordingChanged) retire();
+        else if (error instanceof IncompleteSession) {
+          unavailable('Some source media for this session is missing. You can still download the combined recording.');
+        }
         else unavailable();
       }
       throw error;

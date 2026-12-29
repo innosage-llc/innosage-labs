@@ -4,6 +4,10 @@ Open an audio recording or camera take in Library. Choose **More → Continue re
 
 The original remains the owner. Each dated interval seeks on the full recording clock and opens that session’s transcript, revisions and jobs. Transcribe an untranscribed interval explicitly. For a completed transcript, **Transcribe session N again** creates a separate audio-only item from that session. Review the new item before sending. Its edits and markers belong to that copy. A summary for an earlier interval excludes newer sessions. Markers use the combined clock. Exported subtitles for the selected session use the same clock. Share audio or video from the detail page for the full recording. A screen and camera download contains two synchronized views, each covering every session.
 
+**Send this session to AI** packages only the selected session’s original media and documents. Frame and subtitle times inside that package are relative to the session. Both **Share files** and **Download files** check the saved version and selected source again before handoff. If a different tab saves another take, reopen the item and reselect the session. If a source is missing, use the full recording action separately to keep a copy of the combined playback.
+
+Close or reload all earlier Recorder tabs before trying a new version. An already open older player can retain cached audio and text after deletion.
+
 ## Storage and recovery
 
 - The shared timeline validates identifiers, durations and the expected previous take. It never derives playback time from the wall clock.
@@ -25,7 +29,7 @@ RECORDER_PREVIOUS_EXPORT=/absolute/path/to/previous-export node scripts/verify-c
 
 The browser journey uses fake inputs, intercepts service requests locally, checks cancellation and discarded takes, forces a quota failure at publication, reloads, retries and saves another session. It checks original identity, media duration, seeking, markers, retained edits, explicit upload scope and subtitle timing. The mobile viewport uses Chromium. Repeat on a supported phone to assess permissions, backgrounding and hardware codecs.
 
-The persistence check uses FFmpeg, Chrome and Playwright WebKit with disposable persistent profiles. Supply an unmodified prior main export to include cross-version cases. It checks original and joined bytes, actual playback, interrupted changes, damaged preview upgrades and open players and dialogs after another tab deletes a recording. Requests to transcription services are intercepted locally.
+The persistence check uses FFmpeg, Chrome and Playwright WebKit with disposable persistent profiles. Supply an unmodified prior main export to include cross-version cases. It checks original and joined bytes, actual playback, interrupted changes, damaged preview upgrades and open players and dialogs after another tab deletes a recording. Session transfer checks compare Web Share file hashes with actual ZIP contents, decode two distinct tones, and exercise both sessions, camera and screen views, missing sources, peer deletion and changes during packaging. Web Share and transcription requests stay local to the test.
 
 The isolation check also needs FFmpeg. It seeds two distinct tones on different days. It checks each session’s copy, a saved edit, a marker, a failed save and retry, playback after deleting either item, and simultaneous marker writes in two tabs. It decodes both sides of a downloaded mix of 44.1 kHz mono and 48 kHz stereo in both orders and checks marker times after reload.
 

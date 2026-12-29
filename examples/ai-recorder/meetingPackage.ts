@@ -12,7 +12,10 @@ export type Asset = {
   kind: 'screen' | 'camera' | 'audio' | 'frame' | 'text' | 'srt' | 'edit' | 'summary';
   uri?: string; blob?: Blob; text?: string; jpeg?: string; audioClock?: boolean;
 };
-export type Source = { uri?: string; clip?: { id: string; hasAudio?: boolean }; duration?: number };
+export type Source = {
+  uri?: string; clip?: { id: string; hasAudio?: boolean }; duration?: number;
+  web?: { owner: string; id: string; handoff: import('./ui/reader-controls').MediaHandoff };
+};
 export type Meeting = {
   owner: string; assets: Asset[]; original?: string; duration?: number; warnings: string[];
   timing?: SubtitleVideoTiming; timingUnavailable?: boolean; audioSubtitle?: Asset;

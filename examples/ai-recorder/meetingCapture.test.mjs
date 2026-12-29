@@ -94,6 +94,13 @@ test('browser copies retain provenance and unverified imported audio does not le
     await assert.rejects(() => copyMeetingForTranscription(recordingPrefix + second, undefined, phone), /does not belong/);
 
     const { openMedia } = await import('./meetingTransfer.web.ts');
+    const webScope = (owner, id = owner) => ({ owner, id, handoff: start => start() });
+    const first = await openMedia({ uri: dual, web: webScope(ownerName) });
+    assert.deepEqual(first.assets.map(a => a.blob), [screen, camera, content]);
+    assert.equal(first.assets.at(-1).blob, content);
+    await assert.rejects(() => openMedia({ uri: dual }), /Unknown session/);
+    await assert.rejects(() => openMedia({ uri: dual, web: webScope(ownerName, second) }), /Unknown session/);
+    await assert.rejects(() => openMedia({ uri: recordingPrefix + second, web: webScope(name, second) }), /does not belong/);
     const imported = `Import-${timestamp}-edited.m4a`;
     const uri = recordingPrefix + imported;
     const original = new Blob(['original video'], { type: 'video/mp4' });
@@ -102,7 +109,7 @@ test('browser copies retain provenance and unverified imported audio does not le
     const count = rows.size;
     await assert.rejects(() => copyMeetingForTranscription(uri), /Prepare audio for export/);
     await assert.rejects(() => readMeetingAudio(uri), /Prepare audio for export/);
-    const stale = await openMedia({ uri });
+    const stale = await openMedia({ uri, web: webScope(imported) });
     assert.equal(rows.size, count);
     assert.equal(rows.get(imported), source);
     assert.equal(stale.recording.size, 0);
@@ -112,7 +119,7 @@ test('browser copies retain provenance and unverified imported audio does not le
     const derivativeKey = importedAudioKey(imported);
     const derived = new Blob(['verified audio'], {type:'audio/mp4'});
     rows.set(derivativeKey, { name: derivativeKey, content: derived, audioEditPolicy: 1 });
-    const checked = await openMedia({ uri });
+    const checked = await openMedia({ uri, web: webScope(imported) });
     assert.equal(rows.get(imported), source);
     assert.equal(checked.recording.size, derived.size);
     assert.equal(await checked.recording.text(), 'verified audio');

@@ -12,6 +12,12 @@ class RecordingDirectory {
 }
 
 export async function openRecordingFile(uri: string, owner?: string) {
+  return (await openRecordingSource(uri, owner)).recording;
+}
+
+// Resolve original media and its document directory from one scoped read.
+// Joined playback derivatives are kept separately from transfer sources.
+export async function openRecordingSource(uri: string, owner?: string) {
   const name = fileNameFromURI(uri);
   const rows = new Map((await readRecordingRows(name, owner)).map(row => [row.name, row]));
   const entry = effectiveRecording(rows, name);
@@ -31,7 +37,7 @@ export async function openRecordingFile(uri: string, owner?: string) {
     if (!entry?.videos) throw error;
     return new Blob();
   });
-  return new File(directory, name, bytes);
+  return { recording: new File(directory, name, bytes), entry };
 }
 
 export class File extends Blob {
