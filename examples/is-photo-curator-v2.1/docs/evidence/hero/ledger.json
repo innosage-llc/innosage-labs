@@ -6,8 +6,8 @@
     "hero_sample_sha256": "592c691fb5b865427f1c42acdfb4f07b7a59fe5b152fd212d2b531e3f1ee3574",
     "hero_generator_sha256": "1c91dc09af002c86abb5251e3ebeca77e8ca3803bca39c082db344bcc4362ce9",
     "hero_transcript_sha256": "c0df967a3d17c013ebeb219851c89dc45a93630a9ba2bb562dbebf9ed1bc3b90",
-    "runtime_sha256": "3117ba201afb1f417686cc1a8cb0086b975376c2693d24ba4ff4c5990b939247",
-    "promise_registry_sha256": "c78b0bb1e25498ccc802bb4d5ec7e2a703c59eedb6adff570be37393fe00125d"
+    "runtime_sha256": "1b8564014bc92073a9b54b3756cd08a6ae87ea3b4a9fe5ae94710dcc3d1a0d08",
+    "promise_registry_sha256": "48b821280e65973ce28aca6fa942577e4aca5438101dad7b6323d1f20b5cbb73"
   },
   "artifacts": [
     {
@@ -25,16 +25,16 @@
     {
       "file": "workbench-events.png",
       "bytes": 174360,
+      "sha256": "e47c1f991c6b3d61b75ee17c827e61f76de12bdb92da668d108de67d7178538f",
       "captured_at_commit": "883fb4915de4fab4fd840b1d768164d40a874e67",
-      "runtime_sha256": "f78cc97094488067ac5a3f9eee03f73235be8d7121e7dbd70a11b90d51eeb876",
-      "sha256": "e47c1f991c6b3d61b75ee17c827e61f76de12bdb92da668d108de67d7178538f"
+      "runtime_sha256": "f78cc97094488067ac5a3f9eee03f73235be8d7121e7dbd70a11b90d51eeb876"
     },
     {
       "file": "workbench-verify-summary.png",
       "bytes": 326642,
+      "sha256": "f4bc54526af63bab71b7ebec2aab3982cc7cfd5ada90b4ba5ffeda262fc82dbf",
       "captured_at_commit": "883fb4915de4fab4fd840b1d768164d40a874e67",
-      "runtime_sha256": "f78cc97094488067ac5a3f9eee03f73235be8d7121e7dbd70a11b90d51eeb876",
-      "sha256": "f4bc54526af63bab71b7ebec2aab3982cc7cfd5ada90b4ba5ffeda262fc82dbf"
+      "runtime_sha256": "f78cc97094488067ac5a3f9eee03f73235be8d7121e7dbd70a11b90d51eeb876"
     }
   ]
 }

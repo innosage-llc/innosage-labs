@@ -102,7 +102,9 @@ def command(runtime, name, start, result, mismatch=False, expected=None, *, poll
             if name == 'curation-submit':
                 try:
                     raw = json.loads(os.getenv('PC_HOST_METRICS','')[:2048])
-                    if isinstance(raw, dict):
+                    if isinstance(raw, dict) and 'scope' not in raw:
+                        # Legacy host samples are diagnostics only. Request-scoped records
+                        # come exclusively from the validated, deduplicated receipt below.
                         host = {k:raw.get(k) for k in (*HOST,'model','effort')}
                 except (ValueError, RecursionError):
                     pass
@@ -411,10 +413,17 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
         summary['media_pending'] = True
     codes = []
     recovered = []
+    import review_usage
+    usage = review_usage.empty()
+    clip_usage = {}
     inventory = runtime / STATE_FILENAME
     if inventory.is_file() and not is_link(inventory):
         try:
             data = json.loads(inventory.read_text(encoding='utf-8'))
+            if isinstance(data.get('items'), list):
+                embedded = data.get('video_review')
+                items = embedded.get('items', []) if isinstance(embedded, dict) else []
+                usage = review_usage.summary(state, data, items, clips=clip_usage)
             if data.get('current_round') and data.get('status') not in ('organized','adjusting'):
                 codes.append('RECOVERY_REQUIRED')
             elif state.get('status') in ('review','blocked') and isinstance(data.get('items'),list):
@@ -551,6 +560,19 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
                'A copied prompt cannot prove it was sent. Waiting measures time before a claim. '
                'runtime_sha256 fingerprints the deployed scripts and assets when no Git receipt exists.\n')
     videos = video_performance(events,state)
+    # Join only verified receipt ordinals. Timed traces can rotate or end mid-clip.
+    if usage.get('efficiency'):
+        for subject, row in videos.items():
+            if subject in clip_usage:
+                row['usage'] = clip_usage[subject]
+                counts = row['usage'].get('measured') or {}
+                for metric in ('input', 'cached', 'output', 'reasoning'):
+                    row[metric + '_tokens'] = counts[metric] if counts.get(metric) is not None else 'unknown'
+    usage_report = {k:usage[k] for k in ('status', 'simulated', 'collecting', 'efficiency') if k in usage}
+    readme += ('\nreview-usage.json covers this run only. Measured response counts include cache within input '
+               'and reasoning within output. The cache share uses only matched pairs. Estimated values are '
+               'visible payload equivalents. Never add them to measured counts. Null means unknown. '
+               'Video usage is a subset of the same receipt. Retries are already included.\n')
     performance = performance_report(videos)
     readme += ("\nvideo-performance.jsonl uses milliseconds. Only complete review windows support attribution. "
                "Retry wait includes intervening work. Unexplained time is not inference time. "
@@ -562,7 +584,8 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
         archive.writestr('README.md',readme)
         for name,data in [('diagnosis',dict(schema=2,video_performance=performance,codes=codes,advice=advice,
                               blockers=blockers, recovered=recovered, observations=[c for c in codes if c not in blockers])),('environment',env),
-                          ('audio-report',audio_report(runtime)),('run-summary',summary),('pending-work',pending),('timing-report',totals)]:
+                          ('audio-report',audio_report(runtime)),('run-summary',summary),('pending-work',pending),
+                          ('review-usage',usage_report),('timing-report',totals)]:
             archive.writestr(name+'.json',json.dumps(data,indent=2))
         for name,rows in [('video-performance',videos.values()),('execution-timeline',events),('agent-operations',agent),
                           ('browser-events',browser),('media-processing',media),('errors',errors)]:

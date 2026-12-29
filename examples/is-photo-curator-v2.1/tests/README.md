@@ -12,7 +12,9 @@ Run `python3 -B -m unittest discover -s tests -p 'test_ordinary_usage.py' -v` fo
 
 PC-10 renders those summaries over the generated Hero gallery in the shipped workbench. It checks the outcome, separate evidence and usage controls, calculation method and Help after reload at 1280 and 320 pixels in both languages. The two-photo case checks cover visibility at 1280×633 and keyboard focus above the footer at 320 pixels. Run `node tests/test_v2_ui_promises.cjs --capture-evidence /path/to/empty-output` to save synthetic screenshots. The `usage-unavailable-*` images show the Codex condition and direct API exception. The other `usage-*` images show the controls.
 
-Use [the offline usage demos](../docs/review-usage.md) with `--check --browser` for end-to-end token collection, rendering and reload. The additional macOS `api_key --loopback` case needs native Codex and the platform sandbox. Test-only transport overrides never ship in the skill. `test_review_usage.py` checks consent, auth conflicts, duplicate notifications, mixed and rejected attempts, incomplete data, provenance and pricing without a provider.
+Use [the offline usage demos](../docs/review-usage.md) with `--check --browser` for end-to-end token collection, rendering and reload. The additional macOS `api_key --loopback` case needs native Codex and the platform sandbox. Test-only transport overrides never ship in the skill. `test_review_usage.py` checks consent, auth conflicts, duplicate notifications, mixed and rejected attempts, incomplete data, provenance and the absence of price inference without a provider.
+
+Run `python3 -B -m unittest discover -s tests -p test_run_efficiency.py -v` for media attribution, retry inclusion, context, request binding and private ZIP checks. PC-10 captures `efficiency-*` for 207 synthetic submissions in both languages and widths. The expanded view keeps reference units inside the methodology disclosure.
 
 ## Recovery acceptance
 

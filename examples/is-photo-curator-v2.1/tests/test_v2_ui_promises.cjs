@@ -318,15 +318,15 @@ async function checkReviewOutcome(page, captureDir, sampleDir) {
   await page.reload({ waitUntil: 'networkidle' });
   await page.evaluate(() => scrollTo(0, 0));
   assert.match(await host.innerText(), /核验通过\s*2 张照片全部保留\s*无待办/);
-  assert.match(await host.innerText(), /实测 每 100 张符合条件的照片 24,500 加权单位/);
-  assert.doesNotMatch(await host.innerText(), /实况|视频|pc-work|1,050/);
+  assert.match(await host.innerText(), /实测 1,050 Token 合计/);
+  assert.doesNotMatch(await host.innerText(), /实况|视频|pc-work|加权/);
   await checkCover('two-photos.png');
   await review.press('Enter');
   assert.equal(await review.getAttribute('aria-expanded'), 'true');
   assert.equal(await usage.getAttribute('aria-expanded'), 'false');
   assert.match(await host.innerText(), /照片核验\s*2\/2\s*相邻分界\s*1\s*已记录事件\s*2\s*日常随拍\s*1/);
   assert.match(await host.innerText(), /仅画面[\s\S]*原件始终留在原位/);
-  assert.doesNotMatch(await host.innerText(), /实况|视频|同组复核|质量观察|pc-work|1,050/);
+  assert.doesNotMatch(await host.innerText(), /实况|视频|同组复核|质量观察|pc-work|加权/);
   await checkCover('two-photos-evidence.png');
   await page.keyboard.press('Tab');
   await focusVisible(usage);
@@ -419,7 +419,14 @@ async function checkRunUsage(page, captureDir) {
         Object.assign(json.counts, { keep: 115, discard: 0, hold: 1, hold_videos: 1 });
         json.cleanup = { discard_primary_count: 0, discard_file_count: 0 };
       }
-    } else json.review_summary.usage = usage;
+    } else {
+      json.review_summary.usage = usage;
+      if (usage?.efficiency?.observed === 207) {
+        Object.assign(json.review_summary.photos, {total: 240, reviewed: 240});
+        Object.assign(json.review_summary.videos, {total: 165, grounded: 165});
+        if (json.counts) Object.assign(json.counts, {keep: 340, discard: 65, hold: 0});
+      }
+    }
     await route.fulfill({ response, json });
   });
   const details = page.locator('.wb-verify-summary');
@@ -444,8 +451,9 @@ async function checkRunUsage(page, captureDir) {
     // breakdown and methodology must still be present in both views.
     if (await summary.isVisible()) {
       const lines = await summary.locator('.pc-usage > *, .pc-method > div > *').allInnerTexts();
-      const helpLines = await help.locator(':scope > :not(.pc-usage-value)').allInnerTexts();
-      assert.deepEqual(lines.sort(), helpLines.sort());
+      const helpLines = await help.locator(':scope > *').allInnerTexts();
+      const normalized = texts => texts.map(text => text.replace(/\s+/g, '')).sort();
+      assert.deepEqual(normalized(lines), normalized(helpLines));
     } else {
       assert.match(await help.innerText(), /未调用 AI|No AI calls/);
     }
@@ -478,10 +486,10 @@ async function checkRunUsage(page, captureDir) {
   async function checkSources(lang) {
     const en = lang === 'en';
     const controls = {
-      estimate: [en ? /Estimated .*20,000/ : /估算 .*20,000/, /pc-payload-v1/],
-      host: [en ? /Measured 162,000/ : /实测 .*162,000/, /Codex/, /1,200/],
-      direct: [en ? /Measured 245,000/ : /实测 .*245,000/, /5,250/, en ? /API cost estimate unavailable/ : /暂无 API 费用估算/],
-      partial: [en ? /Measured part 162,000.+Unmetered work estimate 20,000/ : /部分实测 .*162,000.+未计量部分估算 .*20,000/, /1,200/, /20,000/],
+      estimate: [en ? /Estimated 120 tokens total/ : /估算 120 Token 合计/, /pc-payload-v1/],
+      host: [en ? /Measured 1,200/ : /实测 1,200/, /Codex/, /1,200/],
+      direct: [en ? /Measured 5,250/ : /实测 5,250/, /5,250/],
+      partial: [en ? /Measured part 1,200.+Unmetered work estimate 120/s : /部分实测 1,200.+未计量部分估算 120/s, /1,200/, /20,000/],
       local: [en ? /No AI calls/ : /未调用 AI/, en ? /No AI calls/ : /未调用 AI/],
     };
     for (const width of [1280, 320]) {
@@ -540,6 +548,49 @@ async function checkRunUsage(page, captureDir) {
       }
     }
   }
+  const perRun = JSON.parse(execFileSync('python3', ['-B', path.join(__dirname, 'ordinary_usage.py'), '--efficiency']));
+  async function checkEfficiency(lang) {
+    const en = lang === 'en';
+    for (const width of [1280, 320]) {
+      for (const [source, receipt] of Object.entries(perRun)) {
+        usage = receipt;
+        await reloadUsage(width, 900);
+        await glance.waitFor();
+        const compact = await glance.innerText();
+        assert.match(compact, en ? /tokens\/photo.*tokens\/source min/s : /每张照片.*每分钟原视频/s);
+        assert.match(compact, en ? /Review 79 s\/source min.*Resubmissions 1/s : /复核耗时 79 秒.*重复提交 1/s);
+        assert.match(compact, source === 'estimated' ? /未知|Unknown/ : /50%/);
+        assert.doesNotMatch(compact, /加权|weighted|USD|\$/);
+        if (source === 'partial') assert.match(compact, en ? /Measured part.*Unmetered work estimate/s : /部分实测.*未计量部分估算/s);
+        await fits(glance);
+        const capture = async name => {
+          if (!captureDir) return;
+          const file = `efficiency-${source}-${lang}-${width}-${name}.png`;
+          // Keep the sticky navigation and action bar clear of the captured region.
+          const height = Math.ceil((await details.boundingBox()).height);
+          await page.setViewportSize({width, height: Math.max(900, height + 800)});
+          await details.evaluate(el => el.scrollIntoView({block: 'center'}));
+          await details.screenshot({path: path.join(captureDir, file)});
+          await page.setViewportSize({width, height: 900});
+          captured.push(file);
+        };
+        await capture('summary');
+        await breakdown.press('Enter');
+        const text = await summary.innerText();
+        assert.doesNotMatch(text, /undefined|null|NaN|weighted|加权|USD|\$/);
+        assert.match(text, en ? /Sampled frames 660.*Tokens\/frame/ : /采样 660 帧.*每帧 Token/);
+        assert.match(text, en ? /Tokens by stage.*Usage over time/s : /各阶段 Token.*本轮用量/s);
+        assert.match(text, source === 'partial' ? /99\/207/ : source === 'estimated' ? /0\/207/ : /207\/207/);
+        await fits(summary);
+        await capture('details');
+        await method.press('Space');
+        assert.match(await summary.innerText(), en ? /weighted units/ : /加权单位/);
+        await checkHelp();
+        await page.keyboard.press('Escape');
+      }
+    }
+  }
+  await checkEfficiency('zh-CN');
   await checkSources('zh-CN');
   async function checkDefault(expected, name, width, height) {
     usage = mixed.usage;
@@ -556,29 +607,29 @@ async function checkRunUsage(page, captureDir) {
     assert.match(text, /pc-payload-v1/);
     assert.doesNotMatch(text, /\$|USD|Unknown method|调用方式未知|用量不可用|Usage unavailable/);
     await checkHelp();
-    assert.match(await help.innerText(), expected);
+    assert.match(await help.innerText(), /25,000/);
     assert.match(await details.locator('#wb-evidence').innerText(), /71[\s\S]*29[\s\S]*17\/18[\s\S]*8/);
     await page.keyboard.press('Escape');
   }
-  await checkDefault(/留存记录估算.+25,000 加权单位/, 'mixed-summary.png', 1280, 900);
+  await checkDefault(/留存记录估算.+15,000 Token 合计/, 'mixed-summary.png', 1280, 900);
 
   const simulated = { ...video, simulated: true, unit: 'total', value: 4900 };
-  assert.match(await show(simulated), /模拟 API 费用估算 \$0\.000142 USD · 2026-10-01 费率/);
+  assert.doesNotMatch(await show(simulated), /USD|\$|2026-10-01/);
   usage = { ...cases.absent, collecting: true };
   await page.evaluate(() => window.eventReload());
   assert.equal(await glance.innerText(), '');
-  await show({ status: 'estimated', collecting: true, estimate: { value: 800, unit: 'photos' } });
+  await show({ status: 'estimated', collecting: true, estimate: { raw: 800, value: 900, unit: 'photos' } });
   assert.match(await glance.innerText(), /估算.*800/);
   usage = photos;
   await page.waitForFunction(() => document.querySelector('.wb-efficiency')
-    ?.innerText.includes('24,500'), null, {timeout: 10000});
+    ?.innerText.includes('10,500'), null, {timeout: 10000});
   assert.equal(await breakdown.getAttribute('aria-expanded'), 'true');
   assert.equal(await method.evaluate(el => el.parentElement.open && document.activeElement === el), true);
   const zh = await summary.innerText();
   assert.match(zh, /本轮 Token 用量 · 实测/);
   assert.match(zh, /ChatGPT · example-model · 调用 3 次/);
-  assert.doesNotMatch(zh, /24,500/);
-  assert.match(await glance.innerText(), /实测 每 100 张符合条件的照片 24,500 加权单位/);
+  assert.match(zh, /24,500/);
+  assert.match(await glance.innerText(), /实测 10,500 Token 合计/);
   assert.match(zh, /其中已缓存\s*8,000/);
   assert.match(zh, /其中用于推理\s*120/);
   assert.match(zh, /本轮加权单位\s*4,900/);
@@ -599,12 +650,12 @@ async function checkRunUsage(page, captureDir) {
   assert.doesNotMatch(en, /\$|USD|quota|2026-10-01/i);
   await page.keyboard.press('Escape');
 
-  await checkDefault(/Saved evidence estimate.+25,000 weighted units for this run/, 'mixed-summary-en.png', 320, 740);
+  await checkDefault(/Saved evidence estimate.+15,000 tokens total/, 'mixed-summary-en.png', 320, 740);
   const api = await show(video);
-  assert.match(await glance.innerText(), /Measured 2,450 weighted units per minute/);
-  assert.doesNotMatch(api, /2,450/);
+  assert.match(await glance.innerText(), /Measured 10,500 tokens total/);
+  assert.match(api, /2,450/);
   assert.match(api, /Source video \(seconds\)\s*120/);
-  assert.match(api, /Estimated standard API cost \$0\.000142 USD · 2026-10-01 rates/);
+  assert.doesNotMatch(api, /USD|\$|2026-10-01/);
   await fits(summary);
   assert.ok(await page.locator('.wb-verify-summary').evaluate(el => el.scrollWidth <= el.clientWidth));
   await checkHelp();
@@ -619,18 +670,18 @@ async function checkRunUsage(page, captureDir) {
   const combined = await show({ ...video, status: 'partial', covered: 2, recorded_index: { value: 2400, unit: 'video' },
     estimate: { value: 1300, raw: 900, unit: 'video' } });
   assert.match(combined, /Calls with token counts · 2\/3/);
-  assert.doesNotMatch(combined, /1,300|2,400/);
+  assert.match(combined, /1,300/);
   await checkHelp();
   assert.match(await help.innerText(), /Unmetered work estimate · 1,300 weighted units/);
   assert.match(await help.innerText(), /Measured part · 2,400 weighted units/);
   await page.keyboard.press('Escape');
   assert.doesNotMatch(combined, /3,700|USD/);
-  assert.match(await glance.innerText(), /Measured part 2,400.+Unmetered work estimate 1,300/);
+  assert.match(await glance.innerText(), /Measured part 10,500.+Unmetered work estimate 900/s);
   await fits(glance);
   const simulation = await show(simulated);
   assert.match(simulation, /Simulation/);
-  assert.match(await glance.innerText(), /Simulation · 4,900 weighted units for this run/);
-  assert.match(simulation, /Simulated API cost estimate \$0\.000142 USD · 2026-10-01 rates/);
+  assert.match(await glance.innerText(), /Simulation.*10,500 tokens total/);
+  assert.doesNotMatch(simulation, /USD|\$|2026-10-01/);
   assert.doesNotMatch(simulation, /Measured|per minute|Estimated standard API cost/);
   for (const method of ['chatgpt', 'unknown', 'mixed', 'ambiguous']) {
     assert.doesNotMatch(await show({ ...simulated, method }), /\$|USD|2026-10-01|API cost/);
@@ -647,6 +698,7 @@ async function checkRunUsage(page, captureDir) {
   assert.match(await show(undefined), /Usage unavailable/);
   assert.match(await glance.innerText(), /matching Codex records/);
   await checkSources('en');
+  await checkEfficiency('en');
   await page.unroute(endpoints);
   return captured;
 }

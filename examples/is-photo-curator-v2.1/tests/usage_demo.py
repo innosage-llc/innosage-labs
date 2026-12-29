@@ -252,7 +252,7 @@ def main():
                 offline(launch, runtime, args.method)
                 result = usage(url)
             assert result['raw'] == 10500
-            assert result['usd'] == (0.00053 if args.method == 'api_key' else None)
+            assert result['usd'] is None
         assert result['method'] == args.method and result['simulated'] and result['status'] == 'simulated'
         if args.browser:
             test = Path(__file__).with_name('usage_browser.cjs')

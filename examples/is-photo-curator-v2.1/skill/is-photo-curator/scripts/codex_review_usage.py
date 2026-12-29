@@ -11,6 +11,7 @@ import threading
 
 import review_usage
 import review_work
+import review_efficiency
 
 MODEL = 'gpt-6-luna'
 METHODS = {'apiKey': 'api_key', 'apikey': 'api_key',
@@ -217,7 +218,7 @@ class Session:
             raise ValueError(NO_AUTH)
         # The app-server confirms the requested model, not the upstream reply's
         # actual model/tier. Never price a Codex turn from request parameters.
-        attempt = dict(method=method, incomplete=True, source='codex')
+        attempt = dict(method=method, incomplete=True, source='codex', **review_efficiency.tag(record))
         record['attempts'].append(attempt)
         fallback(attempt, inputs)
         publish()  # Persist even an interrupted request before starting the turn.
@@ -276,12 +277,10 @@ def observe(attempt, usage):
     total = usage.get('total') or {}
     values = [total.get(key) for key in FIELDS]
     previous = attempt.get('counts', [0] * 4)
-    if (not review_usage.valid(values) or values[3] is None
-            or type(total.get('totalTokens')) is not int
-            or total.get('totalTokens') != values[0] + values[2]
-            or any(a < b for a, b in zip(values, previous))
-            or values[1] - previous[1] > values[0] - previous[0]
-            or values[3] - previous[3] > values[2] - previous[2]):
+    if (not review_usage.consistent(values, total.get('totalTokens'))
+            or any(a < b for a, b in zip(values, previous) if None not in (a, b))
+            or any(values[k+1] - previous[k+1] > values[k] - previous[k]
+                   for k in (0, 2) if None not in values[k:k+2] + previous[k:k+2])):
         attempt['gap'] = True
         return
     if total.get('cacheWriteInputTokens', 0) != 0:
@@ -299,11 +298,10 @@ def response_usage(attempt, response):
     details = usage.get('input_tokens_details') or {}
     values = [usage.get('input_tokens'), details.get('cached_tokens'), usage.get('output_tokens'),
               (usage.get('output_tokens_details') or {}).get('reasoning_tokens')]
-    if (not review_usage.valid(values) or type(usage.get('total_tokens')) is not int
-            or usage['total_tokens'] != values[0] + values[2]):
+    if not review_usage.consistent(values, usage.get('total_tokens')):
         return
     attempt.update(counts=values, incomplete=response.get('status') != 'completed')
-    if response.get('model') in review_usage.RATES:
+    if response.get('model') in review_usage.MODELS:
         attempt['model'] = response['model']
         attempt['standard'] = (response.get('service_tier') == 'default'
                                and details.get('cache_write_tokens', 0) == 0)
@@ -323,7 +321,7 @@ def responses(inputs, paid, record, publish):
     if 'outputSchema' in inputs:
         body['text'] = dict(format=dict(type='json_schema', name='event_review', strict=True,
                                         schema=inputs['outputSchema']))
-    attempt = dict(method='unknown', incomplete=True)
+    attempt = dict(method='unknown', incomplete=True, **review_efficiency.tag(record))
     record['attempts'].append(attempt)
     fallback(attempt, inputs)
     publish()
