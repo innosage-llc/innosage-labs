@@ -10,6 +10,7 @@ import time
 import curation as cur
 import journal
 import review_usage
+import scan_issue
 import fresh_review
 import operations
 import video_context as context
@@ -211,7 +212,11 @@ def status():
     v1_guard = active_v1_round(workspace_root(HERE))
     phase = state.get('status', 'idle')
     pending = context._safe(PENDING).exists()
-    # A repaired filesystem can be scanned again even if a previous scan recorded errors.
+    issue = scan_issue.current(HERE, state, data)
+    if issue and not (state.get('clearing') or pending or v1_guard):
+        return dict(run=state.get('run'), phase='blocked', scan_issue=scan_issue.describe(issue),
+                    can_pause=False, can_fresh=False, can_reset=False, can_undo=False,
+                    fresh_handoff=HANDOFF.status(None), recommended=False, review_summary=None)
     can_fresh = (phase in ('idle', 'ready', 'paused', 'blocked') and not pending and not v1_guard
                  and data.get('status') in vr.EDITABLE and not data.get('current_round')
                  and not context._safe(vr.STATE).exists() and not state.get('clearing'))

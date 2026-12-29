@@ -42,7 +42,19 @@ body{background:#f6f9f7;color:#192e23}
 #prep #pc-batch{margin:10px 0;color:#27583c;font-size:14px;font-weight:600}
 #prep #pc-copy{background:#215d40;color:white;padding:8px 14px;border-radius:8px;text-decoration:none}
 #prep #pc-export{margin-left:auto}
+#prep[hidden],#scan-blocked[hidden]{display:none!important}
+#scan-blocked{box-sizing:border-box;width:min(92%,540px);margin:clamp(22px,9vh,96px) auto;
+ padding:clamp(20px,5vw,36px);border:1px solid #dfe8e1;border-radius:20px;background:white}
+#scan-blocked h1{font-size:clamp(21px,4vw,26px);line-height:1.35;margin:0}
+#scan-blocked p{font-size:15px;color:#43554a;line-height:1.65;margin:14px 0 22px}
+#scan-blocked button{cursor:pointer;font:inherit;font-size:14px;color:#24583e;
+ border:1px solid #bccfc3;border-radius:9px;padding:10px 15px;background:white}
 </style>
+<main id="scan-blocked" hidden>
+ <h1 id="scan-title"></h1>
+ <p id="scan-reason" role="alert"></p>
+ <button type="button" id="scan-export"></button>
+</main>
 <main id="prep">
  <div class="panel">
   <p id="folder"></p>
@@ -174,7 +186,25 @@ body{background:#f6f9f7;color:#192e23}
   return;
  }
 
+ ref('scan-export').onclick=()=>window.pcDiagnostics.download();
+ function scanNotice(issue){
+  ref('prep').hidden=!!issue;
+  ref('scan-blocked').hidden=!issue;
+  if(!issue)return;
+  const t=window.reviewUsage?.t||((zh)=>zh);
+  const empty=issue.code==='NO_REVIEWABLE_MEDIA';
+  ref('scan-title').textContent=empty?t('没有可筛选的素材','No reviewable media'):t('扫描未完成','Scan incomplete');
+  const reason=t(issue.zh,issue.en);
+  if(ref('scan-reason').textContent!==reason)ref('scan-reason').textContent=reason;
+  ref('scan-export').textContent=t('下载诊断包 (.zip)','Download diagnostics (.zip)');
+ }
+ document.addEventListener('review-language',()=>scanNotice(lastSnapshot?.scan_issue));
  function draw(s){
+  scanNotice(s.scan_issue);
+  if(s.scan_issue){
+    activity?.progress(null,'',{mode:'hold'});
+    return;
+  }
   const {transitioning,waitingQuiet,stale:expired,checkLabel,checks,recovery,message,reportAge}=attention(s);
   const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
   const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);
@@ -297,6 +327,7 @@ body{background:#f6f9f7;color:#192e23}
       const {run:next}=await res.json();
       if(next)return location.replace(location.pathname+'?curating='+encodeURIComponent(next));
       stopped=true;
+      scanNotice(null);
       ref('prep').querySelector('dialog[open]')?.close();
       ref('prep').replaceChildren(make('p','notice','本轮进度已结束，请查看最新打开的进度页。'));
       return;

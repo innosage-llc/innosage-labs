@@ -4,6 +4,7 @@ import os
 import json
 import time
 
+import scan_issue
 from platform_io import file_lock, is_link
 
 # In dependency order. Details and evidence are read through the existing review commands.
@@ -109,6 +110,7 @@ def verified(state):
 def instruction(state, busy=False):
     status = state.get('status')
     remaining = state.get('remaining', {})
+    issue = scan_issue.clean(state.get('scan_issue')) if status == 'blocked' else None
     complete = verified(state) and not busy
     if busy or status == 'preparing':
         action = dict(type='wait_for_progress', command='curation-wait --timeout 60')
@@ -117,7 +119,8 @@ def instruction(state, busy=False):
     elif status == 'paused':
         action = dict(type='paused')
     elif status == 'blocked':
-        action = dict(type='diagnose_blocker', reasons=[k for k in REPAIRS if remaining.get(k)])
+        reasons = [issue['code']] if issue else [k for k in REPAIRS if remaining.get(k)]
+        action = dict(type='diagnose_blocker', reasons=reasons or ['WORKFLOW_BLOCKED'])
     elif status in ('checking', 'ready'):
         action = dict(type='verify', command='open-curated')
     elif status == 'review':
@@ -134,6 +137,8 @@ def instruction(state, busy=False):
     result = dict(runtime_sha256=state.get('runtime_sha256'), skill_revision=state.get('skill_revision'), run=state.get('run'), checkpoint=checkpoint_info(state), completed=complete, may_finish=complete, next_action=action)
     if action['type'] == 'wait_for_progress':
         result['instruction'] = 'Still preparing or busy. Keep the turn open. Follow the same run until a task or verification arrives.'
+    elif issue:
+        result.update(scan_issue=scan_issue.describe(issue), instruction=scan_issue.message(issue))
     elif status in ('review','checking','ready') and not complete:
         result['instruction'] = 'Continue the review now. Only a matching verified_complete receipt finishes this run.'
     if state.get('fresh_build'):
@@ -205,12 +210,15 @@ def follow(runtime, timeout=0, expected=None):
         if not busy or left <= 0:
             break
         time.sleep(min(.75, left))
+    issue = scan_issue.current(runtime, state)
+    if issue:
+        state = dict(state, status='blocked', scan_issue=issue, rows={}, remaining={})
     result = instruction(state, busy)
     if not busy and state.get('status') == 'preparing':
         # The preparation owner holds this lock for its entire lifetime.
         result['next_action'] = dict(type='resume_interrupted_preparation')
         result['instruction'] = 'Preparation lost its worker. Resume smart review with option 1 using saved progress.'
-    if not busy and state.get('scope') == 'photos':
+    if not busy and not issue and state.get('scope') == 'photos':
         result.update(completed=False, may_finish=False, next_action=dict(type='resume_smart_review'),
                       instruction='Use option 1 to resume smart review with saved choices.')
     if state.get('last_receipt'):

@@ -280,6 +280,128 @@ class ReviewContinuation(unittest.TestCase):
         self.assertEqual(job.returncode, 0, job.stderr+job.stdout)
         return json.loads(job.stdout),job.stderr
 
+    def test_legacy_denial_stays_private_and_explains_an_idle_upgrade(self):
+        inventory = self.runtime / 'scan-v5.json'
+        message = str(PermissionError(1, 'private-tag', str(self.root)))
+        inventory.write_text(json.dumps(dict(items=[], errors=[message], roots=[str(self.root)],
+                                             status='awaiting_visual_review')), encoding='utf-8')
+        self.state.update(status='blocked', rows={'scan': dict(done=0, total=0, status='running')})
+        self.save()
+        before = (inventory.read_bytes(), self.path.read_bytes())
+        job = subprocess.run([sys.executable, '-B', str(SCRIPTS/'workspace.py'), '--root', str(self.root),
+                              'curation-next', '--run', self.state['run']], capture_output=True, timeout=10)
+        self.assertEqual(job.returncode, 0)
+        report = json.loads(job.stdout)
+        self.assertEqual(report['status'], 'blocked')
+        self.assertIn('files', report['build']['reasons'])
+        self.assertEqual(report['next_action'], dict(type='diagnose_blocker', reasons=['SCAN_ACCESS_DENIED']))
+        self.assertEqual(report['scan_issue']['scope'], 'root')
+        self.assertEqual(report['progress'], {})
+        self.assertFalse(report['may_finish'])
+        with zipfile.ZipFile(io.BytesIO(self.w.diagnostics.bundle(self.runtime))) as z:
+            exported = b''.join(z.read(n) for n in z.namelist())
+            self.assertEqual(json.loads(z.read('diagnosis.json'))['scan_issue'], report['scan_issue'])
+            self.assertNotIn('counts', json.loads(z.read('run-summary.json')))
+        for private in ('private-tag', self.root.name):
+            self.assertNotIn(private.encode(), exported + job.stdout + job.stderr)
+        self.assertEqual(before, (inventory.read_bytes(), self.path.read_bytes()))
+
+    def test_partial_listing_does_not_publish_or_silently_skip(self):
+        import os
+        scan = self.c.workflow.scan
+        nested = self.root / 'private-tag'
+        nested.mkdir()
+        (self.root/'visible.jpg').touch()
+        (nested/'hidden.jpg').touch()
+        saved = self.runtime/'scan-v5.json'
+        saved.write_bytes(b'old inventory')
+        original = os.scandir
+        for path, number, scope in ((self.root, 1, 'root'), (nested, 13, 'subfolder')):
+            def deny(folder):
+                if not isinstance(folder, int) and Path(folder).name == path.name:
+                    raise PermissionError(number, 'private-tag', str(path))
+                return original(folder)
+            with mock.patch.object(os, 'scandir', deny):
+                with self.assertRaises(scan.scan_issue.Failure) as raised:
+                    scan.scan([self.root], saved, self.runtime/'previews')
+            self.assertEqual(raised.exception.issue, dict(code='SCAN_ACCESS_DENIED', operation='list_directory',
+                                                         scope=scope, errno=number))
+            self.assertNotIn('private-tag', str(raised.exception))
+            self.assertEqual(saved.read_bytes(), b'old inventory')
+        paths, errors = scan.inventory_paths([self.root])
+        self.assertFalse(errors)
+        self.assertEqual(len(paths), 2)
+
+    def test_menu_one_recovers_legacy_and_denied_rescan_without_losing_claim(self):
+        if sys.platform not in ('darwin', 'win32'):
+            self.skipTest('Requires native media helpers')
+        import urllib.request
+        from test_v2_workbench import write_synthetic_jpeg
+        self.w.deploy(self.w.runtime_for(self.root))
+        self.state.update(status='blocked', audio=False)
+        self.save()
+        inventory = self.runtime/'scan-v5.json'
+        legacy = dict(items=[], errors=[str(PermissionError(1, 'private-tag', str(self.root)))],
+                      roots=[str(self.root)], total=0, done=0, status='awaiting_visual_review')
+        inventory.write_text(json.dumps(legacy), encoding='utf-8')
+        with self.local_server(), tempfile.TemporaryDirectory() as injection:
+            def menu(fault=None):
+                Path(injection, 'sitecustomize.py').write_text(
+                    'import os,sys\n'
+                    'def deny(op, args):\n'
+                    '    if op == "os.scandir" and not isinstance(args[0], int) and '
+                    'os.path.basename(args[0]) == ' + repr(fault) + ':\n'
+                    '        raise PermissionError(13, "private-tag", args[0])\n'
+                    'sys.addaudithook(deny)\n', encoding='utf-8')
+                with mock.patch.dict('os.environ', PYTHONPATH=injection):
+                    task = subprocess.run([sys.executable, '-B', 'scripts/workspace.py', '--root', str(self.root),
+                                           'curate', '--menu', '1', '--begin-first', '--no-open'],
+                                          cwd=SCRIPTS.parent, capture_output=True, timeout=120)
+                self.assertNotIn(b'private-tag', task.stderr)
+                return task.returncode, json.loads(task.stdout.splitlines()[-1])
+
+            def get(route):
+                with urllib.request.urlopen(self.w.service_url(self.runtime)+route, timeout=10) as response:
+                    return json.load(response)
+
+            code, blocked = menu(self.root.name)
+            self.assertEqual(code, 1)
+            self.assertEqual(blocked['scan_issue']['scope'], 'root')
+            self.assertEqual(json.loads(inventory.read_bytes()), legacy)
+            code, empty = menu()
+            self.assertEqual(code, 1)
+            self.assertEqual(empty['scan_issue']['code'], 'NO_REVIEWABLE_MEDIA')
+            write_synthetic_jpeg(self.root/'blue.jpg', width=480, height=320, seed=1)
+            code, first = menu()
+            self.assertEqual(code, 0)
+            self.assertEqual(first['task']['requirement'], 'photos')
+            saved = inventory.read_bytes()
+            prior = json.loads(self.path.read_bytes())
+            (self.root/'private-tag').mkdir()
+            code, denied = menu('private-tag')
+            self.assertEqual(code, 1)
+            issue = denied['scan_issue']
+            self.assertEqual((issue['scope'], issue['errno']), ('subfolder', 13))
+            for view in [get('workbench'), get('review-help'), get('curation-progress?run='+first['run']),
+                         self.w.control.follow(self.runtime)]:
+                self.assertEqual(view['scan_issue'], issue)
+                self.assertNotIn('private-tag', json.dumps(view))
+                self.assertNotIn('counts', view)
+            self.assertEqual(saved, inventory.read_bytes())
+            saved_state = json.loads(self.path.read_bytes())
+            for key in ('run', 'claim', 'claimed', 'usage_record'):
+                self.assertEqual(saved_state[key], prior[key])
+            code, again = menu()
+            self.assertEqual(code, 0)
+            self.assertEqual(again['run'], first['run'])
+            self.assertEqual(again['task']['number'], first['task']['number'])
+            self.assertNotIn('scan_issue', again)
+            with zipfile.ZipFile(io.BytesIO(self.w.diagnostics.bundle(self.runtime))) as z:
+                diagnosis = json.loads(z.read('diagnosis.json'))
+                self.assertIn('SCAN_ACCESS_DENIED', diagnosis['recovered'])
+                self.assertNotIn('SCAN_ACCESS_DENIED', diagnosis['blockers'])
+                self.assertNotIn(b'private-tag', b''.join(z.read(n) for n in z.namelist()))
+
     def test_photo_menu_reaches_matching_verification(self):
         if sys.platform not in ('darwin','win32'):
             self.skipTest('Requires native media helpers')

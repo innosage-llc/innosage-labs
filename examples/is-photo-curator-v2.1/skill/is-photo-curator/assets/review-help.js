@@ -505,7 +505,7 @@ addEventListener('DOMContentLoaded', () => {
         }
         return;
       }
-      const changed = !current || ['run', 'phase', 'can_fresh', 'can_reset', 'can_undo'].some(k => current[k] !== next[k]);
+      const changed = !current || !!current.scan_issue !== !!next.scan_issue || ['run', 'phase', 'can_fresh', 'can_reset', 'can_undo'].some(k => current[k] !== next[k]);
       const usage = dialog.querySelector('.pc-usage');
       if (!changed && usage && JSON.stringify(usageFor(current.review_summary)) !== JSON.stringify(usageFor(next.review_summary))) {
         renderUsage(usage, next.review_summary);
@@ -593,7 +593,7 @@ addEventListener('DOMContentLoaded', () => {
     const age = s.age != null && s.phase === 'review' ? t('距上次报告 ' + s.age + ' 秒', 'Last report ' + s.age + 's ago') : '';
     const safety = t('选片全程不移动原件 · 随时可导出精选集或清理淘汰项', 'Originals stay in place · Export or clean up anytime');
     const title = [t('统一选片台 v2', 'Unified Workbench v2'), t(...(labels[s.phase] || labels.idle))].join(' · ');
-    const hint = [count, age, safety].filter(Boolean).join(' · ');
+    const hint = s.scan_issue ? t(s.scan_issue.zh, s.scan_issue.en) : [count, age, safety].filter(Boolean).join(' · ');
     if (!now.firstChild) now.append(el('strong'), el('p'));
     now.firstChild.textContent = title;
     now.children[1].textContent = hint;
@@ -616,6 +616,10 @@ addEventListener('DOMContentLoaded', () => {
     now.replaceChildren();
     body.replaceChildren();
     statusLine();
+    if (current?.scan_issue && !handoff) {
+      body.append(button(t('下载诊断包 (.zip)', 'Download diagnostics (.zip)'), () => window.pcDiagnostics?.download(), 'rh-action'));
+      return;
+    }
     const paragraph = (zh, english) => el('p', t(zh, english));
     const back = () => button(t('返回帮助', 'Back to Help'), () => {
       handoff = null;

@@ -13,6 +13,14 @@ The command prepares local previews, compiles native helpers on macOS (`preview.
 
 If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>" start --no-open` against the same running workspace to retrieve its current URL without opening another tab. Never guess a URL. Include a clickable link again in the final response. After completion use the current workbench URL from `start --no-open` and label it “Open workbench” or “打开选片台”. If startup failed, explain the error. Share the local session URL only with the requesting user, never in diagnostics or public reports.
 
+### Scan recovery
+
+- `SCAN_ACCESS_DENIED` means the reported operation returned EPERM or EACCES. `SCAN_INCOMPLETE` means membership could not be checked. Neither identifies which account, host setting or filesystem policy is responsible. A working local service or writable progress file cannot confirm directory listing. Older reports may lack the exact operation.
+- Preserve the existing workspace. Show the localized `scan_issue` explanation. Do not report counts, continue a partial batch, reset a review or change grants. For support, export only the diagnostics ZIP. Keep session links, paths and original records private.
+- Ask the user to select the intended folder explicitly or use an already authorized local session that can list the full tree. Once it is readable, choose **1** again on that same folder. Respect the review owner, fresh-review and version checks below. Confirm a complete scan and finish the normal review through its matching verification.
+- `NO_REVIEWABLE_MEDIA` follows a complete scan. Choose a folder with supported media.
+- 扫描受阻时，请保留工作台和已保存的选择。确认当前会话可以列出所选文件夹及其子文件夹后，在同一文件夹重新选 **1**。无需重置权限或从头分析。
+
 ### Handoff
 
 **Help → Reset & Analyze from Scratch…** uses [the confirmed Help request](../SKILL.md#confirmed-help-request--从头重新分析). A local Orca-launched Codex workbench can request a new Codex chat only for its exact local worktree. Otherwise use **Copy prompt for new chat** with an assistant that can access this folder and the installed skill. A request expires after 15 minutes or when that service exits. Waiting for a chat does no review work. The new preparation process first verifies the installation receipt, folder, inventory and saved preference. It retires old tabs and discards previous choices, edits, feedback and review snapshots without creating a recovery copy. Old requests, runs and batch files cannot be reused. Reassess remains separate and keeps protected choices.

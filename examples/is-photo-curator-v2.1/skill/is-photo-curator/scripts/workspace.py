@@ -22,6 +22,7 @@ import curation_control as control
 import curation_diagnostics as diagnostics
 import journal
 import review_usage
+import scan_issue
 import fresh_review
 from platform_io import (
     APP_PROTOCOL, LEGACY_V2_RUNTIME, RUNTIME, SHARED_ASSETS, SLOT_METADATA,
@@ -34,7 +35,7 @@ from platform_io import (
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULES = (
     'host_usage.py', 'review_work.py', 'review_efficiency.py', 'review_usage.py', 'codex_review_usage.py', 'review_sheets.py', 'fresh_review.py', 'review_help.py',
-    'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py',
+    'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py', 'scan_issue.py',
     'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
     'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py',
     'movie_brief.py', 'movie_assist.py', 'movie_score.py', 'movie_styles.py',
@@ -259,12 +260,17 @@ def build_status(runtime):
     return dict(expected=expected, deployed=deployed, actual=actual, reasons=reasons)
 
 
+def active_review(state):
+    return (state.get('review_owner') and
+            (state.get('status') in ('review', 'checking') or state.get('claim')) and
+            not control.checkpoint_info(state)['expired'])
+
+
 def idle_upgrade(runtime):
     # The service checks an instance-specific request between requests, with
     # no running handlers. Never kill a process or trust a PID from disk.
     state = control.snapshot(runtime)
-    if (state.get('review_owner') and state.get('status') in ('review','checking')
-                                 and not control.checkpoint_info(state)['expired']):
+    if active_review(state):
         raise RuntimeError(UPGRADE_WAIT)
     requested = False
     try:
@@ -370,6 +376,9 @@ def ensure_inventory(runtime):
             cwd=runtime, stdout=sys.stderr,
         )
         if result.returncode:
+            issue = scan_issue.current(runtime, control.snapshot(runtime))
+            if issue:
+                raise scan_issue.Failure(issue)
             raise RuntimeError('未能建立本地素材清单，请检查扫描提示。')
 
 
@@ -416,8 +425,7 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                     if state.get('review_schema',1)>2:
                         raise RuntimeError(UPGRADE_WAIT)
                     if actual_revision(runtime)!=version:
-                        if (state.get('review_owner') and state.get('status') in ('review','checking')
-                                and not control.checkpoint_info(state)['expired']):
+                        if active_review(state):
                             raise RuntimeError(UPGRADE_WAIT)
                     if fresh and fresh_review.installed(PACKAGE) != fresh['build']:
                         raise ValueError(fresh_review.CHANGED)
@@ -458,7 +466,8 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
             if run:
                 query = '?curating=' + run
             else:
-                ensure_inventory(runtime)
+                with fresh_review.locks(runtime, ('curation',)):
+                    ensure_inventory(runtime)
         full_url = url + (query or '')
         if open_browser:
             webbrowser.open(full_url)
@@ -801,6 +810,11 @@ def main():
                     out.write(data)
                 print(out.name)
                 return 0
+            if (mismatch and args.command == 'curation-next' and state.get('review_schema', 1) <= 2
+                    and scan_issue.current(runtime, state)):
+                # A read-only observer can explain an older failure before idle upgrade.
+                print(json.dumps(dict(control.follow(runtime, expected=args.run), build=build)))
+                return 0
             if mismatch:
                 print(json.dumps(dict(status='version_mismatch', completed=False, may_finish=False,
                                       run=state.get('run'), build=build, checkpoint=control.checkpoint_info(state),
@@ -850,7 +864,7 @@ def main():
                     or (args.command == 'video-context' and args.args and
                         args.args[0] in ('apply', 'review-speech', 'review-live', 'overview'))
                     or (args.command == 'live-moments' and args.suggest is not None))
-        if guarded and (judgment or control.snapshot(runtime).get('status') in
+        if guarded and (args.command == 'scan' or judgment or control.snapshot(runtime).get('status') in
                         ('preparing','checking','review','paused','blocked')):
             if control.snapshot(runtime).get('status') in ('preparing','paused'):
                 raise ValueError('请先用选项 1 接续本轮筛选。')
@@ -858,6 +872,9 @@ def main():
             with file_lock(runtime/'curation.lock'):
                 prior = control.snapshot(runtime)
                 control.authorize(prior)
+                issue = scan_issue.current(runtime, prior)
+                if issue:
+                    raise scan_issue.Failure(issue)
                 if prior.get('status') in ('preparing', 'paused'):
                     raise ValueError('请先用选项 1 接续本轮筛选。')
                 if prior.get('runtime_sha256') not in (None,revision()):

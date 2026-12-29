@@ -6,7 +6,10 @@ import math
 import os
 import re
 import shutil
+import stat as file_mode
 import subprocess
+
+import scan_issue
 
 from journal import save
 from platform_io import ARCHIVE_FOLDERS, EXPORT_MARKER, is_exported_excerpt, STATE_FILENAME, WINDOWS, is_link, Path, walk, run_media_process, staged_file
@@ -549,10 +552,20 @@ def inventory_paths(roots):
     """Use identical exclusions for discovery and a saved review's membership check."""
     paths = []
     errors = []
-    def onerror(e): errors.append(str(e))
     for root in roots:
+        # A top-down walk yields its root before trying any subdirectory.
+        entered = False
+        def onerror(exc):
+            scope = 'subfolder' if entered else 'root'
+            errors.append(scan_issue.problem('list_directory', scope, exc.errno))
+
         for parent, dirs, names in walk(root, followlinks=False, onerror=onerror):
-            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in ARCHIVE_FOLDERS and not is_link(Path(parent, d)))
+            entered = True
+            try:
+                dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in ARCHIVE_FOLDERS
+                                 and not is_link(Path(parent, d)))
+            except OSError as exc:
+                return paths, [scan_issue.problem('stat', 'entry', exc.errno)]
             for name in sorted(names):
                 p = Path(parent, name)
                 if is_exported_excerpt(root, p):
@@ -561,9 +574,14 @@ def inventory_paths(roots):
                     continue
                 if p.parent == root and name in LAUNCHERS:
                     continue
-                if p.is_symlink() or not p.is_file():
+                # is_file() can silently return False on access errors.
+                try:
+                    regular = file_mode.S_ISREG(p.lstat().st_mode)
+                except OSError as exc:
+                    errors.append(scan_issue.problem('stat', 'entry', exc.errno))
                     continue
-                paths.append((root, p))
+                if regular:
+                    paths.append((root, p))
     return paths, errors
 
 
@@ -631,6 +649,9 @@ def scan(roots, output, previews, progress=None, previous=None):
     previews = Path(previews)
     previews.mkdir(parents=True, exist_ok=True)
     paths, errors = inventory_paths(roots)
+    if errors:
+        # Never publish a partial scan or touch previews based on partial membership.
+        raise scan_issue.Failure(errors[0])
     if any(p.suffix.lower() in VIDEOS for _, p in paths):
         missing = [name for name in ('ffprobe', 'ffmpeg') if not shutil.which(name)]
         if missing:
@@ -646,9 +667,7 @@ def scan(roots, output, previews, progress=None, previous=None):
         try:
             stat = p.stat()
         except OSError as error:
-            errors.append(str(error))
-            state['done'] += 1
-            continue
+            raise scan_issue.Failure(scan_issue.problem('stat', 'entry', error.errno)) from None
         old = previous_items.get(str(p))
         if old and old['size'] == stat.st_size:
             same = stat.st_mtime_ns == old.get('mtime_ns')
