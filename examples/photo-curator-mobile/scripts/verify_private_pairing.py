@@ -204,7 +204,7 @@ subprocess.run([sys.executable,'-B','-m','backend.hosted','initialize','--config
 p.unlink()
 """
 CLIENT="""import json,sys,http.client
-v=json.load(sys.stdin);h={'Host':'photo-curator-staging.innosage.co','X-Curator-Consent':v['consent']}
+v=json.load(sys.stdin);h={'Host':'photo-curator-staging.innosage.co:8443','X-Curator-Consent':v['consent']}
 if v['token']:h['Authorization']='Bearer '+v['token']
 body=None
 if v['body'] is not None:h['Content-Type']='application/json';body=json.dumps(v['body'])

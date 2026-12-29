@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 
+from backend.hosted import HOSTED_AUTHORITY
 from backend.hosted_deployment import (AUTHORITY, build_plan, build_refresh, validate, validate_bundle,
                                 validate_refresh, write_plan, write_refresh)
 from backend.hosted_deploy_runtime import FixedRelay, bridge, read_target, target_record
@@ -30,6 +31,8 @@ def plan(env="synthetic"):
 class PlanTests(unittest.TestCase):
     def test_isolated_canonical(self):
         a, b = plan(), plan("testers")
+        self.assertEqual(AUTHORITY, HOSTED_AUTHORITY)
+        self.assertEqual(AUTHORITY, "photo-curator-staging.innosage.co:8443")
         for item in (a, b):
             validate(item)
             self.assertEqual(item["imagePolicy"]["identityType"], "repository-digest")
@@ -144,8 +147,9 @@ class PlanTests(unittest.TestCase):
                            ip, PINS, NOW, NOW + 300)
         for environment in ("synthetic", "testers"):
             for authority in ("photo-curator-synthetic.innosage.co", "photo-curator-staging.example.invalid",
-                              "photo-curator-staging.innosage.co:443", "PHOTO-CURATOR-STAGING.innosage.co",
-                              "https://photo-curator-staging.innosage.co", "photo-curator-staging.innosage.co."):
+                              "photo-curator-staging.innosage.co", "photo-curator-staging.innosage.co:443",
+                              "photo-curator-staging.innosage.co:08443", "PHOTO-CURATOR-STAGING.innosage.co:8443",
+                              "https://photo-curator-staging.innosage.co:8443", "photo-curator-staging.innosage.co.:8443"):
                 with self.assertRaises(ValueError):
                     build_plan(environment, IMAGE, authority, IP, PINS, NOW, NOW+300)
         with self.assertRaises(ValueError):

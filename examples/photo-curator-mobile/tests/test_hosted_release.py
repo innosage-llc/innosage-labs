@@ -18,7 +18,7 @@ def candidate(roster=None, now=None):
     observed = int(now.timestamp()) - 180
     expires = int((now + timedelta(hours=1)).timestamp())
     roster = roster or ["tester-a","tester-b","tester-c"]
-    inv = dict(authority="photo-curator-staging.innosage.co",workerBindingSHA256="d"*64,observedAt=observed,
+    inv = dict(authority="photo-curator-staging.innosage.co:8443",workerBindingSHA256="d"*64,observedAt=observed,
                slots={slot: dict(inviteSHA256=ch*64, consumed=False, expires=expires,
                                  hasRecordedRouteToken=False) for slot,ch in zip("abc","abc")})
     dep = dict(origin=ORIGIN, revision="a"*40, imageDigest="sha256:"+"b"*64,
@@ -31,7 +31,7 @@ def candidate(roster=None, now=None):
     started = int(now.timestamp())-240
     conditions = dict(linuxConfinementVerified=True,workerNamespacePolicyVerified=True,ipEgressVerified=True,
                       fundedSlots=["a"],inertSlots=["b","c"],networkControl=network_fixture())
-    synthetic_inventory = dict(authority="photo-curator-staging.innosage.co",workerBindingSHA256="e"*64,observedAt=started-30,
+    synthetic_inventory = dict(authority="photo-curator-staging.innosage.co:8443",workerBindingSHA256="e"*64,observedAt=started-30,
                          slots={slot:dict(inviteSHA256=dig*64,consumed=False,expires=started+3600,
                                           hasRecordedRouteToken=False) for slot,dig in zip("abc","ef0")})
     gateway_readback = dict(imageDigest=dep["imageDigest"],gatewayInstance="synthetic-fixture",
@@ -75,7 +75,9 @@ class HostedRelease(unittest.TestCase):
         app_origin({}, {})
         app_origin({"PhotoCuratorHostedOrigin": ORIGIN}, {"hostedOrigin": ORIGIN})
         for info,a in (({}, {"hostedOrigin":ORIGIN}), ({"PhotoCuratorHostedOrigin":ORIGIN}, {}),
-                       ({"PhotoCuratorHostedOrigin":"https://other.invalid"},{"hostedOrigin":ORIGIN})):
+                       ({"PhotoCuratorHostedOrigin":"https://other.invalid"},{"hostedOrigin":ORIGIN}),
+                       ({"PhotoCuratorHostedOrigin":"https://photo-curator-staging.innosage.co"},{"hostedOrigin":ORIGIN}),
+                       ({"PhotoCuratorHostedOrigin":"https://photo-curator-staging.innosage.co:443"},{"hostedOrigin":ORIGIN})):
             with self.assertRaises(Hold):
                 app_origin(info,a)
 

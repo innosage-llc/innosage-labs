@@ -27,11 +27,15 @@ final class ContractTests: XCTestCase {
     func testHostedInviteAndServiceContract() throws {
         let code = String(repeating: "a", count: 43)
         XCTAssertEqual(try Endpoint.inviteCode(code), code)
-        XCTAssertEqual(try Endpoint.inviteCode("https://photo-curator-staging.innosage.co/invite?code=" + code), code)
+        XCTAssertEqual(try Endpoint.inviteCode("https://photo-curator-staging.innosage.co:8443/invite?code=" + code), code)
         for invalid in ["short", String(repeating: "a", count: 42), code + "a", "." + code.dropFirst(), "https://evil.example/invite?code=" + code,
-                        "https://photo-curator-staging.innosage.co/invite?code=" + code + "&code=" + code,
+                        "https://photo-curator-staging.innosage.co:8443/invite?code=" + code + "&code=" + code,
                         "https://photo-curator-staging.innosage.co:443/invite?code=" + code,
-                        "https://photo-curator-staging.innosage.co/invite?code=" + code + "#x"] {
+                        "https://photo-curator-staging.innosage.co/invite?code=" + code,
+                        "https://photo-curator-staging.innosage.co:08443/invite?code=" + code,
+                        "https://photo-curator-staging.innosage.co:8444/invite?code=" + code,
+                        "https://PHOTO-CURATOR-STAGING.innosage.co:8443/invite?code=" + code,
+                        "https://photo-curator-staging.innosage.co:8443/invite?code=" + code + "#x"] {
             XCTAssertThrowsError(try Endpoint.inviteCode(invalid))
         }
         XCTAssertThrowsError(try Endpoint(origin: "https://evil.example", pin: "", mode: .live).checkedURL())

@@ -24,7 +24,7 @@ from .storage import private_state
 
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
-HOST = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)+")
+HOSTED_AUTHORITY = "photo-curator-staging.innosage.co:8443"
 SLOTS = ("a", "b", "c")
 MAX_REPLY = 2 * 1024 * 1024
 METHODS = {
@@ -293,7 +293,7 @@ class Registry:
 
 def inventory(state, authority, targets):
     """Consistent read-only route issuance receipt, not current worker authentication."""
-    require(HOST.fullmatch(authority) and set(targets) == set(SLOTS))
+    require(authority == HOSTED_AUTHORITY and set(targets) == set(SLOTS))
     file = state / "routes.sqlite"
     for path, mode in ((state, stat.S_ISDIR), (file, stat.S_ISREG)):
         information = path.lstat()
@@ -360,7 +360,7 @@ class Gateway(socketserver.ThreadingTCPServer):
     daemon_threads = False
 
     def __init__(self, registry, port, authority):
-        if not HOST.fullmatch(authority) or type(port) is not int or not 0 <= port <= 65535:
+        if authority != HOSTED_AUTHORITY or type(port) is not int or not 0 <= port <= 65535:
             raise ValueError("fixed HTTPS proxy authority required")
         self.registry,self.authority = registry, authority
         self.connections = threading.BoundedSemaphore(12)
@@ -397,6 +397,7 @@ def main():
     os.umask(0o077)
     cfg=json.loads(secret_file(args.config))
     fields(cfg,"state","authority","port","workers")
+    require(cfg["authority"] == HOSTED_AUTHORITY, 400)
     targets={}
     for slot,item in cfg["workers"].items():
         fields(item,"host","port","pin","certificate","bootstrapFile")

@@ -88,7 +88,7 @@ struct Endpoint: Codable, Equatable {
     let origin, pin: String
     let mode: Mode
 
-    static let reviewedHostedOrigin = "https://photo-curator-staging.innosage.co"
+    static let reviewedHostedOrigin = "https://photo-curator-staging.innosage.co:8443"
     static var hostedOrigin: String? {
         let value = Bundle.main.object(forInfoDictionaryKey: "PhotoCuratorHostedOrigin") as? String
         return value == reviewedHostedOrigin ? value : nil
@@ -100,8 +100,9 @@ struct Endpoint: Codable, Equatable {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let code: String
         if value.hasPrefix("https://") {
-            guard let parts = URLComponents(string: value), parts.scheme == "https",
-                  parts.host == "photo-curator-staging.innosage.co", parts.port == nil,
+            guard value.hasPrefix(reviewedHostedOrigin + "/invite?"),
+                  let parts = URLComponents(string: value), parts.scheme == "https",
+                  parts.host == "photo-curator-staging.innosage.co", parts.port == 8443,
                   parts.user == nil, parts.password == nil, parts.fragment == nil,
                   parts.percentEncodedPath == "/invite", parts.queryItems?.count == 1,
                   parts.queryItems?.first?.name == "code", let found = parts.queryItems?.first?.value
