@@ -73,7 +73,7 @@ type Dependencies = {
     deleteItemAsync?(key: string): Promise<void>;
   };
   fingerprint(token: string): Promise<string>;
-  provision(url: string): Promise<unknown>;
+  provision(url: string, signal?: AbortSignal): Promise<unknown>;
   eraseAccess?(guest: GatewayGuest): Promise<ErasureState>;
 };
 
@@ -154,14 +154,19 @@ export function createGatewayGuests({ targets, store, fingerprint, provision, er
     return { service: 'staging' as const, url, token: saved.token, accountScope: await fingerprint(saved.token) };
   }
 
-  async function connectNew(service: InnoSageServiceId): Promise<GatewayGuest> {
+  async function connectNew(service: InnoSageServiceId, signal?: AbortSignal,
+    stillCurrent?: () => Promise<boolean>): Promise<GatewayGuest> {
     await requireActive(service);
     const url = targetFor(service);
     const saved = await scopedGuest(service, url);
     if (saved) return saved;
     let guest: GatewayGuest | undefined = service === 'staging' ? await legacyGuest(url) : undefined;
     if (!guest) {
-      const token = await provision(url);
+      // Local lookups can outlive the confirmation that started them.
+      signal?.throwIfAborted();
+      if (stillCurrent && !await stillCurrent()) throw new Error('Reopen this recording to check the saved request.');
+      signal?.throwIfAborted();
+      const token = await provision(url, signal);
       if (typeof token !== 'string' || !bearer.test(token)) throw new Error('Could not activate Free access. Try again.');
       guest = { service, url, token, accountScope: await fingerprint(token) };
     }
@@ -169,11 +174,11 @@ export function createGatewayGuests({ targets, store, fingerprint, provision, er
     return guest;
   }
 
-  function connect(service: InnoSageServiceId) {
+  function connect(service: InnoSageServiceId, signal?: AbortSignal, stillCurrent?: () => Promise<boolean>) {
     if (erasures.has(service)) return Promise.reject(new Error('Account deletion is in progress.'));
     let access = pending.get(service);
     if (!access) {
-      access = connectNew(service).finally(() => { pending.delete(service); });
+      access = connectNew(service, signal, stillCurrent).finally(() => { pending.delete(service); });
       pending.set(service, access);
     }
     return access;

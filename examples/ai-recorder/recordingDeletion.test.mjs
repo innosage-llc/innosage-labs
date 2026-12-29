@@ -33,7 +33,8 @@ function fixture() {
   const dependencies = {
     './ui/interviewLibraryModel': { interviewAudioFilename },
     'expo-file-system': { File, Directory, Paths: { document } },
-    'expo-secure-store': {
+    './credentialStore': {
+      async forgetSpeakerState(key) { if (failMetadata) throw new Error('Archive unavailable'); removedKeys.push('archive.' + key); },
       async getItemAsync() { return null; },
       async deleteItemAsync(key) {
         if (failMetadata) throw new Error('Keychain unavailable');
@@ -81,7 +82,7 @@ test('removes only the selected recording and the associated local data', async 
   assert.equal(f.recordingDeletionPending(selected), false);
   assert.ok(sidecars.every(file => !file.exists));
   assert.equal(other.exists, true);
-  assert.deepEqual(f.removedKeys, ['transcription.selected.m4a']);
+  assert.deepEqual(f.removedKeys, ['archive.transcription.selected.m4a','transcription.selected.m4a']);
   assert.deepEqual(f.clearedMeetings, ['selected.m4a']);
   assert.deepEqual(f.clearedShares, [['selected.m4a', 'Selected recording']]);
   assert.deepEqual(f.clearedCaptureNames, ['selected.m4a']);
@@ -101,7 +102,7 @@ test('an interrupted deletion leaves the audio and resumes from the marker', asy
   await f.recoverRecordingDeletions(f.library);
   assert.equal(selected.exists, false);
   assert.equal(f.recordingDeletionPending(selected), false);
-  assert.deepEqual(f.removedKeys, ['transcription.selected.m4a']);
+  assert.deepEqual(f.removedKeys, ['archive.transcription.selected.m4a','transcription.selected.m4a']);
 });
 
 test('refuses to delete a file outside the app Library', async () => {

@@ -14,6 +14,35 @@ const id = '113e4567-e89b-42d3-a456-426614174000';
 const oldToken = 'legacy-token'.repeat(4);
 const fingerprint = async token => createHash('sha256').update(token).digest('hex');
 
+test('Free provisioning checks its owner and original operation after reading storage', async () => {
+  for (const change of ['dismiss', 'replace', 'during check', 'none']) {
+    const owner = new AbortController();
+    let requests = 0;
+    const guests = createGatewayGuests({
+      targets: { staging, production }, fingerprint,
+      store: {
+        getItemAsync: async () => {
+          if (change === 'dismiss') owner.abort();
+          return null;
+        },
+        setItemAsync: async () => {},
+      },
+      provision: async (_, signal) => {
+        requests++;
+        assert.equal(signal, owner.signal);
+        return oldToken;
+      },
+    });
+    const setup = guests.connect('staging', owner.signal, async () => {
+      if (change === 'during check') owner.abort();
+      return change !== 'replace';
+    });
+    if (change === 'none') await setup;
+    else await assert.rejects(setup);
+    assert.equal(requests, Number(change === 'none'));
+  }
+});
+
 function fixture(targets = { staging, production }) {
   const calls = [];
   const storage = new Map();

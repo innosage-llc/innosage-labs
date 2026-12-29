@@ -29,10 +29,12 @@ const guests = createGatewayGuests({
     } catch { /* Preserve the durable pending request and retry from Settings. */ }
     throw new KnownServiceFailure('Could not confirm account deletion. Check your connection and retry.');
   },
-  provision: async url => {
+  provision: async (url, signal) => {
     try {
+      const timeout = AbortSignal.timeout(30_000);
+      signal?.throwIfAborted();
       const response = await fetch(`${url}/v1/guests`, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
+        method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       const expected = url === allowedTargets.production ? 'production' : 'staging';
       if (response.ok) return provisionedGuestToken(await response.json(), expected);

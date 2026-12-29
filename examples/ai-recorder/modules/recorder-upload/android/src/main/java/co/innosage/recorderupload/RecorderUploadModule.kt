@@ -14,6 +14,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 class RecorderUploadModule : Module() {
+  private val archive by lazy { SpeakerArchive(requireNotNull(appContext.reactContext).noBackupFilesDir) }
+  private val turns = SpeakerTurns()
   private val destroyed = AtomicBoolean(false)
   private val connections = ConcurrentHashMap<String, HttpURLConnection>()
   private val cancelled = ConcurrentHashMap.newKeySet<String>()
@@ -30,6 +32,38 @@ class RecorderUploadModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RecorderUpload")
 
+    AsyncFunction("confirmSpeakerState") Coroutine { keys: List<String>, purpose: String ->
+      withContext(Dispatchers.IO) {
+        val context = requireNotNull(appContext.reactContext)
+        val prefs = context.getSharedPreferences("SecureStore", android.content.Context.MODE_PRIVATE)
+        SpeakerDispatch.checkpoint(prefs, keys) { expected ->
+          syncSpeakerPreferences(File(context.applicationInfo.dataDir, "shared_prefs"), expected) &&
+            archive.checkpoint(keys, expected, purpose)
+        }
+      }
+    }
+
+    AsyncFunction("speakerArchive") Coroutine { pointer: String, receipt: String, forget: Boolean ->
+      withContext(Dispatchers.IO) {
+        val context = requireNotNull(appContext.reactContext)
+        archive.access(context.getSharedPreferences("SecureStore", android.content.Context.MODE_PRIVATE),
+          pointer, receipt, forget)
+      }
+    }
+
+    AsyncFunction("speakerTurn") Coroutine { operationHash: String, acquire: Boolean ->
+      withContext(Dispatchers.IO) {
+        turns.change(requireNotNull(appContext.reactContext).noBackupFilesDir, operationHash, acquire)
+      }
+    }
+
+    AsyncFunction("speakerAttempt") Coroutine { operationHash: String, action: String ->
+      withContext(Dispatchers.IO) {
+        val root = requireNotNull(appContext.reactContext).noBackupFilesDir
+        SpeakerDispatch(root).checkOrClaim(operationHash, action)
+      }
+    }
+
     Function("cancel") { id: String ->
       cancelled.add(id)
       connections[id]?.disconnect()
@@ -39,6 +73,7 @@ class RecorderUploadModule : Module() {
     }
     OnDestroy {
       destroyed.set(true)
+      turns.close()
       connections.values.forEach { it.disconnect() }
       connections.clear()
       cancelled.clear()

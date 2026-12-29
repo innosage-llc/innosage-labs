@@ -103,6 +103,7 @@ type Props = {
   usePro: boolean;
   canChoosePro: boolean;
   proDenied: boolean;
+  proTransferBlocked?: boolean;
   isProduction: boolean;
   hasOperation: boolean;
   jobState?: string;
@@ -113,9 +114,9 @@ type Props = {
   canChooseSpeakers: boolean;
   busy: boolean;
   checkingStatus: boolean;
-  stopping?: boolean;
   retryingRecovery?: boolean;
   onRetryRecovery?: () => void;
+  onResumeSetup?: () => void;
   confirmRestart?: boolean;
   handoffUnconfirmed: boolean;
   checkedMessage?: string;
@@ -124,17 +125,17 @@ type Props = {
   onIdentifySpeakers(value: boolean): void;
   onRetryService(): void;
   onCheckStatus(): void;
-  onConfirmStop?: () => void;
+  statusOnlyHandoff?: boolean;
   onTranscribe(): void;
 };
 
 export function InnoSageTranscriptAction({
   loading, serviceReady, canUseFree, supportsPro, publicMode = false, stagingAudioOnly = false,
   showEmptyState, webLibrary, nativeDetail, importedVideo, usePro,
-  canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
-  operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
-  retryingRecovery, onRetryRecovery, confirmRestart,
-  handoffUnconfirmed, checkedMessage, handoffDiagnostic, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onConfirmStop, onTranscribe,
+  canChoosePro, proDenied, proTransferBlocked, isProduction, hasOperation, jobState, operationEnded,
+  operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus,
+  retryingRecovery, onRetryRecovery, onResumeSetup, confirmRestart,
+  handoffUnconfirmed, checkedMessage, handoffDiagnostic, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, statusOnlyHandoff, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
   const body = { ...typography.body, color: palette.text };
@@ -158,7 +159,7 @@ export function InnoSageTranscriptAction({
   const proUnavailable = !supportsPro && (usePro || (isProduction && !canUseFree));
   const freeUnavailable = !usePro && !canUseFree;
   const offerRecovery = !!onRetryRecovery && lockedJob && (handoffUnconfirmed || statusUnknown);
-  const canUpload = serviceReady && !checkOnly && !proUnavailable && !freeUnavailable;
+  const canUpload = serviceReady && !checkOnly && !proUnavailable && !freeUnavailable && !(usePro && proTransferBlocked);
   const canChangeOptions = !lockedJob && !checkOnly && !busy;
   const showProSwitch = !publicMode && supportsPro && !proDenied && (canChoosePro || usePro);
   const showUseFree = !publicMode && proDenied && canChoosePro && canChangeOptions && serviceReady;
@@ -168,7 +169,9 @@ export function InnoSageTranscriptAction({
   const savedStatus = statusUnknown ? 'Status unknown'
     : handoffUnconfirmed ? 'Upload handoff unconfirmed'
     : jobState ?? 'Saved transcription';
-  const detail = statusUnknown ? 'Check again to see whether your recording was received.'
+  const detail = onResumeSetup ? 'Resume setup checks the original request without sending audio.'
+    : statusUnknown ? 'Check again to see whether your recording was received.'
+    : handoffUnconfirmed && statusOnlyHandoff ? 'Processing may already have started. To protect the result, you can only check status or go back. No audio is sent again.'
     : handoffUnconfirmed ? (offerRecovery
       ? 'Retry recovery checks this same transcription again. It won’t send your audio again.'
       : 'The service hasn’t confirmed that processing started. You can check again later.')
@@ -231,6 +234,8 @@ export function InnoSageTranscriptAction({
 
       {!serviceReady ? (
         <Text accessibilityLiveRegion="polite" selectable style={body}>Could not read transcription settings.</Text>
+      ) : usePro && proTransferBlocked ? (
+        <Text accessibilityLiveRegion="polite" selectable style={body}>Add your Pro key in Settings to start a new Pro transcription.</Text>
       ) : null}
       {serviceReady && !checkOnly && (freeUnavailable || proUnavailable) ? (
         <View style={{ gap: spacing.xs }}>
@@ -262,12 +267,14 @@ export function InnoSageTranscriptAction({
         <View style={row}>
           <ActivityIndicator color={palette.accent} />
           <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
-            {stopping ? 'Stopping transcription…' : 'Submitting recording…'}
+            Submitting recording…
           </Text>
         </View>
       ) : checkOnly ? (
         <View style={{ gap: spacing.sm }}>
-          {offerRecovery ? <ActionButton title="Retry recovery" variant="primary"
+          {onResumeSetup ? <ActionButton title="Resume setup" variant="primary"
+            disabled={checkingStatus || retryingRecovery} onPress={onResumeSetup} />
+          : offerRecovery ? <ActionButton title="Retry recovery" variant="primary"
             disabled={checkingStatus || retryingRecovery} onPress={onRetryRecovery} /> : null}
           <ActionButton title="Check status" variant={offerRecovery ? 'text' : 'tonal'}
             disabled={checkingStatus || retryingRecovery} onPress={onCheckStatus} />
@@ -278,14 +285,11 @@ export function InnoSageTranscriptAction({
           'Start a new transcription?',
           'This starts a separate transcription and sends a new copy of this audio. Your original stays on this device.',
           'Send audio and transcribe', onTranscribe, 'Keep recording',
-        ) : nativeDetail ? () => confirmRecorderAction('Transcribe audio?', audioConsent, 'Send audio and transcribe', onTranscribe) : onTranscribe} />
+        ) : Platform.OS === 'android' && canResumeUpload && identifySpeakers && usePro && !isProduction && !publicMode
+          ? () => confirmRecorderAction('Resume upload?', 'Send this audio to Staging Pro using the original request and its original account. Your recording stays on this device.',
+            'Send audio', onTranscribe)
+          : nativeDetail ? () => confirmRecorderAction('Transcribe audio?', audioConsent, 'Send audio and transcribe', onTranscribe) : onTranscribe} />
       ) : null}
-      {onConfirmStop && serviceReady && handoffUnconfirmed && !statusUnknown && !busy && !retryingRecovery ? <ActionButton
-        title="Stop this transcription" variant="text" disabled={checkingStatus} onPress={() => confirmRecorderAction(
-          'Stop this transcription?',
-          'The service may already be processing this audio. Stopping discards any remote result for this attempt. Your recording stays on this device. Nothing is uploaded again unless you start a new transcription.',
-          'Stop transcription', onConfirmStop, 'Keep waiting', true,
-        )} /> : null}
       {showUseFree ? <ActionButton title="Use Free" variant="outlined" onPress={() => onUsePro(false)} /> : null}
     </View>
   );
