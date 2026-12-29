@@ -10,6 +10,9 @@ public class RecorderMediaProbeModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("RecorderMediaProbe")
+    AsyncFunction("joinRecording") { (inputs: [String], output: String, video: Bool) async throws -> [Double] in
+      try await JoinedRecording.render(inputs, to: output, video: video)
+    }
     AsyncFunction("meetingFrame") { (uri: String, ms: Int) -> String in
       try MeetingFiles.frame(uri, ms)
     }

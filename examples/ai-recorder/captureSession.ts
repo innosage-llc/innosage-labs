@@ -13,7 +13,7 @@ type Dependencies = {
   microphone: () => Promise<{ granted: boolean; canAskAgain: boolean }>;
   notification: () => Promise<unknown>;
   audioMode: () => Promise<unknown>;
-  prepare?: () => Promise<void>;
+  prepare?: (name?: string) => Promise<void>;
   recover?: () => Promise<unknown>;
   beforeStop?: () => void;
   didStart?: (recordedAt: number) => void;
@@ -89,7 +89,11 @@ export class CaptureSession {
     };
   }
 
-  async start(clip?: EnrollmentCapture) {
+  startContinuation(name: string, active: () => boolean) {
+    return this.start(undefined, { name, active });
+  }
+
+  async start(clip?: EnrollmentCapture, continuation?: { name: string; active(): boolean }) {
     if (this.snapshot.phase !== 'idle') return;
     this.pendingSave = undefined;
     this.update({ phase: 'starting', message: '', savedUri: undefined });
@@ -102,15 +106,21 @@ export class CaptureSession {
       }
       if (clip && !clip.isCurrent()) { this.setPhase('idle'); return; }
       await this.dependencies.notification();
+      if (continuation && !continuation.active()) {
+        this.setMessage('Recording did not start. Return to the app and tap Start again.');
+        this.setPhase('idle');
+        return;
+      }
       // Resolve the current surface after permission awaits. A detached player's
       // native object is released by its hook and must never be called later.
       this.playbackBinding?.pause();
       await this.dependencies.audioMode();
       if (clip && !clip.isCurrent()) { this.setPhase('idle'); return; }
       if (clip) await clip.prepare(this.recorder);
-      else await (this.dependencies.prepare?.() ?? this.recorder.prepareToRecordAsync());
-      if (clip && !clip.isCurrent()) {
-        // The enrollment form closed while the native encoder was preparing.
+      else await (this.dependencies.prepare?.(continuation?.name) ?? this.recorder.prepareToRecordAsync());
+      if ((clip && !clip.isCurrent()) || (continuation && !continuation.active())) {
+        // Permissions or navigation changed while the encoder was preparing.
+        if (continuation) this.setMessage('Recording did not start. Return to the app and tap Start again.');
         await this.recorder.stop().catch(() => {});
         this.setPhase('idle');
         return;

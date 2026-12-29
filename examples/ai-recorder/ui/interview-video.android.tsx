@@ -1,3 +1,4 @@
+import { discardOnStop } from '../nativeContinuation';
 import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import {
@@ -46,6 +47,7 @@ type InterviewModule = SavedVideoService & {
   cameraPermissionSheet(pending: boolean, epoch: number): Promise<void>;
   pauseCamera(): Promise<void>;
   leaveVideoMode(): Promise<void>;
+  continueVideo(mic: boolean, epoch: number, id: string): Promise<void>;
   start(mic: boolean, epoch: number): Promise<void>;
   setMicrophone(on: boolean, epoch: number): Promise<void>;
   stop(): Promise<void>;
@@ -86,6 +88,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   const claim = useRef<symbol | null>(null);
   const eligibility = useRef(enabled);
   eligibility.current = enabled;
+  const continuation = useRef<string | undefined>(undefined);
   const offered = useRef<string | null>(null);
   const onSaved = useRef(onCommitted);
   onSaved.current = onCommitted;
@@ -122,6 +125,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           setNotice('');
           setReadyMic(true);
           setSelected(false);
+          continuation.current = undefined;
           onSaved.current(clip);
           if (value.stopReason) Alert.alert('Recording saved', value.stopReason);
         }
@@ -225,6 +229,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     if (latestSnapshot.current.phase !== 'idle' || busy.current) return;
     // Keep the frozen private draft reachable from Record without forcing
     // another encoder attempt or blocking audio and the rest of Library.
+    continuation.current = undefined;
     retryDeferred.current = latestSnapshot.current.canRetry;
     appEpoch.current++;
     const owned = claim.current;
@@ -248,6 +253,11 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     confirming.current = true;
     Alert.alert('End recording?', 'Recording continues until you stop. The take saves to Library on this device.', [
       { text: 'Keep recording', style: 'cancel', onPress: () => { confirming.current = false; } },
+      ...(continuation.current ? [{ text: 'Discard this attempt', style: 'destructive' as const, onPress: () => {
+        confirming.current = false;
+        try { discardOnStop(continuation.current!); stop(); }
+        catch { setNotice('Could not discard. Free some space and try again.'); }
+      }}] : []),
       { text: 'Stop & save', onPress: () => { confirming.current = false; stop(); } },
     ], { cancelable: true, onDismiss: () => { confirming.current = false; } });
   }
@@ -344,7 +354,8 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         return;
       }
       beforeStart();
-      await service.start(readyMic, gesture.nativeEpoch);
+      if (continuation.current) await service.continueVideo(readyMic, gesture.nativeEpoch, continuation.current);
+      else await service.start(readyMic, gesture.nativeEpoch);
     });
   }
 
@@ -460,10 +471,16 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       if (clip) setVideos(items => mergeInterviews(items, [clip]));
       return clip;
     }),
+    openContinuation: id => {
+      if (snapshot.canRetry || selected || busy.current || claim.current !== null) return;
+      continuation.current = id;
+      addCamera();
+    },
+    forgetTake: id => setVideos(items => items.filter(clip => clip.id !== id)),
     acknowledgeCommit: id => { service.claimVideoCommit(id); },
     selected: visible, phase: snapshot.phase, videos, immersive, cameraHome, readyAccessory, back, leave,
-    detail: (clip, closeDetail, onCopy, prepareAudio) =>
-      <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio}
+    detail: (clip, closeDetail, onCopy, prepareAudio, continuation) =>
+      <InterviewDetail key={clip.id} clip={clip} continuation={continuation} close={closeDetail} service={service} prepareAudio={prepareAudio}
         onCreated={copy => { setVideos(items => mergeInterviews(items, [copy])); onCopy(copy); }}
         onRemoved={() => { setVideos(items => items.filter(item => item.id !== clip.id)); closeDetail(); }} />,
   };

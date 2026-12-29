@@ -4,6 +4,10 @@ plugins {
 }
 group = 'co.innosage'
 version = '1.0.0'
+dependencies {
+  implementation 'androidx.media3:media3-transformer:1.9.1'
+  implementation 'androidx.media3:media3-effect:1.9.1'
+}
 android {
   namespace 'co.innosage.recorderprobe'
 }

@@ -170,7 +170,7 @@ public final class RecorderInterviewModule: Module {
       }
     }.runOnQueue(.main)
 
-    AsyncFunction("open") { (audio: Bool, promise: Promise) in
+    AsyncFunction("open") { (audio: Bool, continuation: String?, promise: Promise) in
       MainActor.assumeIsolated {
         guard Self.enabled, !self.presenting, UIApplication.shared.applicationState == .active,
               !audio || AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
@@ -180,9 +180,17 @@ public final class RecorderInterviewModule: Module {
           promise.resolve("unavailable")
           return
         }
-        guard let storage = try? InterviewStorage() else {
+        guard var storage = try? InterviewStorage() else {
           promise.resolve("storage")
           return
+        }
+        if let continuation {
+          guard let id = UUID(uuidString: continuation), (try? storage.pendingFile()) == nil,
+                !FileManager.default.fileExists(atPath: storage.root.appendingPathComponent("Saved/" + id.uuidString + ".mp4").path) else {
+            promise.resolve("storage")
+            return
+          }
+          storage.continuationID = id
         }
         self.presenting = true
         let camera = InterviewController(storage: storage, allowAudio: audio) { result in

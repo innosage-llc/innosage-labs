@@ -1,3 +1,6 @@
+import { shareAsync } from 'expo-sharing';
+import { playbackFile, transcriptFile, removeContinuations } from '../nativeContinuation';
+import type { Timeline } from '../continuation';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { File, Paths, Directory } from 'expo-file-system';
@@ -29,12 +32,16 @@ export type SavedVideoService = {
   savedVideoUri(id: string): Promise<string | null>;
 };
 
-export function InterviewDetail({ clip, close, service, prepareAudio, onCreated, onRemoved }: {
+export type VideoContinuation = { timeline?: Timeline; start: () => void };
+export function InterviewDetail({ clip, close, service, prepareAudio, onCreated, onRemoved, continuation }: {
+  continuation?: VideoContinuation;
   clip: InterviewVideo; close: () => void; service: SavedVideoService;
   onRemoved: () => void;
   onCreated: (copy: InterviewVideo) => void;
   prepareAudio?: PrepareInterviewAudio;
 }) {
+  const timeline = continuation?.timeline;
+  const combined = playbackFile(timeline)?.uri;
   const [converting, setConverting] = useState(false);
   const [image, setImage] = useState<string>();
   const [source, setSource] = useState<string>();
@@ -70,11 +77,11 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
     void service.videoPoster(clip.id).then(result => { if (current && result) setImage(result); }).catch(() => {});
     void service.savedVideoUri(clip.id).then(uri => {
       if (!current) return;
-      if (uri?.startsWith('file://')) setSource(uri);
+      if (uri?.startsWith('file://')) setSource(combined ?? uri);
       else setNote('This local video is not available.');
     }).catch(() => { if (current) setNote('This local video is not available.'); });
     return () => { current = false; mounted.current = false; };
-  }, [clip.id, service]);
+  }, [clip.id, service, combined]);
 
   async function remove() {
     if (action.current || !mounted.current) return;
@@ -83,6 +90,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
     setNote('');
     player.pause();
     try {
+      await removeContinuations(clip.id);
       await deleteLocalVideoData(clip.id);
       if (!await service.removeVideo(clip.id)) throw new Error();
       if (mounted.current) onRemoved();
@@ -99,7 +107,8 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
     action.current = true;
     setBusy(true);
     setNote('');
-    void service.shareVideo(clip.id).then(ok => {
+    void (combined ? shareAsync(combined, { mimeType: 'video/mp4', UTI: 'public.mpeg-4' }).then(() => true)
+      : service.shareVideo(clip.id)).then(ok => {
       if (mounted.current && !ok) setNote('Could not share this local video.');
     }).catch(() => {
       if (mounted.current) setNote('This local video is not available.');
@@ -171,6 +180,24 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
   return <Transcript recording={derivative} recordingTitle={summary.label} recordingSummary={summary}
     backLabel="Back to Library" onClose={() => { player.pause(); close(); }} audioSubmissionBlocked={!!unavailable}
     workspace={{
+      continueRecording: continuation?.start,
+      sessions: timeline && {
+        timeline, files: timeline.takes.map((_, i) => transcriptFile(timeline, i)),
+        audioForVideo: index => {
+          const take = timeline.takes[index];
+          const file = transcriptFile(timeline, index);
+          return {
+            unavailable: take.hasAudio === false ? 'No audio to transcribe.'
+              : !prepareAudio ? 'Transcription is unavailable in this build.' : undefined,
+            prepareAudio: prepareAudio && take.hasAudio !== false ? async (signal, bound) => {
+              const uri = await service.savedVideoUri(take.id);
+              if (!uri || (bound && !file.exists)) throw new Error('The audio for this session is missing.');
+              return prepareAudio({ id: take.id, createdAt: take.recordedAt, durationMs: take.durationMs,
+                hasAudio: take.hasAudio }, uri, signal);
+            } : undefined,
+          };
+        },
+      },
       clip, player: video, pause: () => player.pause(), duration, seekTo: playable ? seek : undefined,
       share: { label: 'Share video', onPress: share, disabled: busy },
       remove: () => { void remove(); }, disabled: busy,
@@ -178,7 +205,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
       native: {
         metadata, position, currentPosition: () => player.currentTime,
         available: () => !action.current && !!source && new File(source).exists,
-        smaller: source ? { label: 'Smaller video', recordingAction: 'smaller', onPress: () => {
+        smaller: source && !combined ? { label: 'Smaller video', recordingAction: 'smaller', onPress: () => {
           player.pause();
           setConverting(true);
         }} : undefined,

@@ -511,7 +511,9 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         return true;
     }
 
-    void begin(boolean enableMic) {
+    void begin(boolean enableMic) { begin(enableMic, null); }
+
+    void begin(boolean enableMic, String continuation) {
         if (!foreground || phase != Phase.READY || canRetry || !gate.canBegin(previewPlaying, enableMic)) return;
         if (enableMic && !has(Manifest.permission.RECORD_AUDIO)) {
             note = "Microphone permission was not granted. Mute it to start a video without audio.";
@@ -526,11 +528,12 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         try {
             store.prepare();
             nextDir = store.newDraftDirectory();
+            if (continuation != null) store.startContinuation(continuation);
         } catch (IOException failure) {
             note = "Could not start a private local session."; redraw(); return;
         }
         sessionDir = nextDir;
-        outputId = "interview-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date())
+        outputId = continuation != null ? continuation : "interview-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date())
                 + "-" + UUID.randomUUID().toString().substring(0, 8) + ".mp4";
         journaled = false;
         canRetry = false;

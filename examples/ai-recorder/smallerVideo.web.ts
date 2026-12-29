@@ -18,7 +18,7 @@ const incomplete = 'The full recording could not be verified. Your original is u
 
 // The MP4 writer can revisit the header. Blob slices preserve the rest of the
 // file without allocating a second hour-long buffer to patch a few bytes.
-function movieTarget(signal: AbortSignal) {
+export function movieTarget(signal: AbortSignal, type = 'video/mp4') {
   let file = new Blob();
   return {
     stream: new WritableStream<StreamTargetChunk>({
@@ -26,7 +26,7 @@ function movieTarget(signal: AbortSignal) {
         signal.throwIfAborted();
         if (position > file.size) throw new SmallerVideoError(incomplete);
         file = new Blob([file.slice(0, position), data, file.slice(position + data.byteLength)],
-          { type: 'video/mp4' });
+          { type });
       },
     }),
     result: () => file,

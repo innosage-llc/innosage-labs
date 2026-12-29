@@ -66,7 +66,41 @@ test('browser copies retain provenance and unverified imported audio does not le
     assert.equal(row(audioCopy).label, captured.label);
     assert.equal(await readMeetingAudio(dual), content);
 
+    // The detail action belongs to the first take. Joined media, hidden takes,
+    // pending saves and any source recovery identity remain on the owner.
+    const ownerName = dual.slice(recordingPrefix.length);
+    const second = `Recording-${timestamp}-followup.m4a`;
+    const staged = `Recording-${timestamp}-pending.m4a`;
+    const owner = { ...rows.get(ownerName), durationMillis: 17000,
+      timeline: { mode: 'screen-camera', takes: [
+        { id: ownerName, durationMs: 9000, recordedAt: timestamp },
+        { id: second, durationMs: 8000, recordedAt: timestamp + 86400000 },
+      ] }, joined: { content: new Blob(['all sessions']), videos: { camera, screen } },
+      pending: { expected: second, take: { name: staged, content } }, audioRecoveryFor: 'prior-source' };
+    rows.set(ownerName, owner);
+    rows.set(second, { name: second, content, durationMillis: 8000, parent: ownerName });
+    const independent = await copyMeetingForTranscription(dual);
+    const independentName = independent.slice(recordingPrefix.length);
+    assert.deepEqual(Object.keys(rows.get(independentName)).sort(),
+      ['content', 'durationMillis', 'label', 'name', 'recordedAt']);
+    assert.equal(rows.get(independentName).durationMillis, 9000);
+    assert.notEqual(rows.get(independentName).content, content);
+    assert.deepEqual(await rows.get(independentName).content.arrayBuffer(), await content.arrayBuffer());
+    assert.equal(rows.get(ownerName), owner);
+    assert.equal(rows.get(second).parent, ownerName);
+    const later = await copyMeetingForTranscription(recordingPrefix + second, undefined, dual);
+    assert.equal(rows.get(later.slice(recordingPrefix.length)).durationMillis, 8000);
+    assert.equal(rows.get(later.slice(recordingPrefix.length)).parent, undefined);
+    await assert.rejects(() => copyMeetingForTranscription(recordingPrefix + second, undefined, phone), /does not belong/);
+
     const { openMedia } = await import('./meetingTransfer.web.ts');
+    const webScope = (owner, id = owner) => ({ owner, id, handoff: start => start() });
+    const first = await openMedia({ uri: dual, web: webScope(ownerName) });
+    assert.deepEqual(first.assets.map(a => a.blob), [screen, camera, content]);
+    assert.equal(first.assets.at(-1).blob, content);
+    await assert.rejects(() => openMedia({ uri: dual }), /Unknown session/);
+    await assert.rejects(() => openMedia({ uri: dual, web: webScope(ownerName, second) }), /Unknown session/);
+    await assert.rejects(() => openMedia({ uri: recordingPrefix + second, web: webScope(name, second) }), /does not belong/);
     const imported = `Import-${timestamp}-edited.m4a`;
     const uri = recordingPrefix + imported;
     const original = new Blob(['original video'], { type: 'video/mp4' });
@@ -75,7 +109,7 @@ test('browser copies retain provenance and unverified imported audio does not le
     const count = rows.size;
     await assert.rejects(() => copyMeetingForTranscription(uri), /Prepare audio for export/);
     await assert.rejects(() => readMeetingAudio(uri), /Prepare audio for export/);
-    const stale = await openMedia({ uri });
+    const stale = await openMedia({ uri, web: webScope(imported) });
     assert.equal(rows.size, count);
     assert.equal(rows.get(imported), source);
     assert.equal(stale.recording.size, 0);
@@ -85,7 +119,7 @@ test('browser copies retain provenance and unverified imported audio does not le
     const derivativeKey = importedAudioKey(imported);
     const derived = new Blob(['verified audio'], {type:'audio/mp4'});
     rows.set(derivativeKey, { name: derivativeKey, content: derived, audioEditPolicy: 1 });
-    const checked = await openMedia({ uri });
+    const checked = await openMedia({ uri, web: webScope(imported) });
     assert.equal(rows.get(imported), source);
     assert.equal(checked.recording.size, derived.size);
     assert.equal(await checked.recording.text(), 'verified audio');
@@ -95,7 +129,9 @@ test('browser copies retain provenance and unverified imported audio does not le
     assert.equal((await listMeetings()).some(recording => recording.uri.endsWith(derivativeKey)), false);
     assert.deepEqual(checked.assets.map(asset => [asset.kind, asset.blob]), [['camera', original], ['audio', derived]]);
     const checkedCopy = await copyMeetingForTranscription(uri);
-    assert.equal(await readMeetingAudio(checkedCopy), derived);
+    const checkedAudio = await readMeetingAudio(checkedCopy);
+    assert.notEqual(checkedAudio, derived);
+    assert.deepEqual(await checkedAudio.arrayBuffer(), await derived.arrayBuffer());
     rows.delete(derivativeKey);
     rows.set(imported, { ...source, audioEditPolicy: 1 });
     assert.equal(await readMeetingAudio(uri), content); // prior verified rows are still recognized

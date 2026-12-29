@@ -1,8 +1,9 @@
-import { Platform } from 'react-native';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { getFinalizedCapture } from './finalizedCapture';
 import {
   AudioModule,
   RecordingPresets,
+  getRecordingPermissionsAsync,
   requestNotificationPermissionsAsync,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
@@ -62,8 +63,16 @@ export function getCaptureSession() {
       },
       // Expo iOS remembers the last explicit enrollment filename until given fresh options.
       prepare: recovery?.prepare ?? (() => recorder.prepareToRecordAsync(RecordingPresets.HIGH_QUALITY)),
-      microphone: requestRecordingPermissionsAsync,
-      notification: () => Platform.OS === 'android' ? requestNotificationPermissionsAsync() : Promise.resolve(),
+      microphone: async () => {
+        const permission = await getRecordingPermissionsAsync();
+        return permission.granted ? permission : requestRecordingPermissionsAsync();
+      },
+      notification: async () => {
+        // Even a redundant Android permission activity backgrounds the app.
+        if (Platform.OS !== 'android' || Number(Platform.Version) < 33 ||
+          await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) return;
+        return requestNotificationPermissionsAsync();
+      },
       audioMode: () => setAudioModeAsync({ allowsRecording: true, allowsBackgroundRecording: true, playsInSilentMode: true }),
       permissionMessage: canAskAgain => microphonePermissionMessage(canAskAgain, Platform.OS),
       savedMessage: recordingSavedMessage,

@@ -7,9 +7,11 @@ import type { PrepareInterviewAudio } from './InterviewDetail';
 
 export type InterviewVideoControls = {
   importVideo?: (cacheName: string, label: string) => Promise<InterviewVideo | null>;
+  forgetTake?: (id: string) => void;
   acknowledgeCommit?: (id: string) => void;
   retrySave?: { busy: boolean; run(): void };
   prepareSavedAudio?: (id: string) => Promise<string | null>;
+  openContinuation?: (id: string) => void;
   selected: boolean;
   error?: string;
   phase: CapturePhase;
@@ -18,7 +20,7 @@ export type InterviewVideoControls = {
   cameraHome?: CameraHome;
   readyAccessory: ReactNode;
   detail: (clip: InterviewVideo, close: () => void, onCopy: (copy: InterviewVideo) => void,
-    prepareAudio?: PrepareInterviewAudio) => ReactNode;
+    prepareAudio?: PrepareInterviewAudio, continuation?: import('./InterviewDetail').VideoContinuation) => ReactNode;
   back: () => void;
   leave: () => void;
 };

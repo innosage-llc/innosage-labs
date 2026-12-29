@@ -68,10 +68,11 @@ export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, i
       if (result.error === 'export') throw new Error('Could not export audio. Check available storage and try again.');
       return null;
     },
+    forgetTake: id => setVideos(items => items.filter(clip => clip.id !== id)),
     selected: false, phase: 'idle', videos, error, immersive: null, readyAccessory: null,
     back: () => {}, leave: () => {},
-    detail: (clip, close, onCopy, prepareAudio) =>
-      <InterviewDetail key={clip.id} clip={clip} close={close} service={saved} prepareAudio={prepareAudio}
+    detail: (clip, close, onCopy, prepareAudio, continuation) =>
+      <InterviewDetail key={clip.id} clip={clip} continuation={continuation} close={close} service={saved} prepareAudio={prepareAudio}
         onCreated={copy => { setVideos(items => mergeInterviews(items, [copy])); onCopy(copy); }}
         onRemoved={() => { setVideos(items => items.filter(item => item.id !== clip.id)); close(); }} />,
   };

@@ -11,7 +11,7 @@ type Access = { cameraBlocked: boolean; micBlocked: boolean };
 type CameraModule = {
   access(): Access | null;
   request(camera: boolean): Promise<boolean>;
-  open(audio: boolean): Promise<'saved' | 'silent' | 'cancelled' | 'storage' | 'unavailable' | 'failed'>;
+  open(audio: boolean, continuation: string | null): Promise<'saved' | 'silent' | 'cancelled' | 'storage' | 'unavailable' | 'failed'>;
 };
 const native = requireOptionalNativeModule<CameraModule>('RecorderInterview');
 const access = () => native?.access() ?? undefined;
@@ -66,19 +66,20 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
     setReceipt('');
     void Linking.openSettings().catch(() => message('Open Settings on this iPhone and select AI Recorder.'));
   }
-  async function open() {
-    if (!native || busy || !ready() || AppState.currentState !== 'active') return;
+  async function open(id?: string) {
+    if (!native || busy || !ready() || AppState.currentState !== 'active') return false;
     const claim = interlock.tryClaim();
-    if (!claim) return;
+    if (!claim) return false;
     const generation = background.current;
     setBusy(true);
     setReceipt('');
     try {
       beforeOpen();
       const audio = await native.request(false);
-      if (!await afterSheet() || background.current !== generation || !ready()) return;
-      if (!audio && !access()?.micBlocked) return;
-      const result = await native.open(audio);
+      if (!await afterSheet() || background.current !== generation || !ready()) return false;
+      if (!audio && !access()?.micBlocked) return false;
+      const result = await native.open(audio, id?.slice(0, -4) ?? null);
+      if (id && (result === 'saved' || result === 'silent')) return true;
       if (result === 'saved') confirm('Video saved on this iPhone');
       else if (result === 'silent') confirm('Silent video saved on this iPhone');
       else if (result === 'failed') message('Video could not be finalized. Check available space before trying again.');
@@ -91,6 +92,7 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
       interlock.release(claim);
       setBusy(false);
     }
+    return false;
   }
 
   const title = micBlocked ? 'Microphone access is off' : cameraBlocked ? 'Camera access is off' : 'Ready to record';
@@ -100,7 +102,7 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
   const ink = receipt ? palette.success : palette.onSurfaceVariant;
   const link = <View><ActionButton title="Open Settings" fullWidth={false} variant="text" onPress={settings} /></View>;
   return {
-    busy, audioSaved, clear: () => setReceipt(''),
+    busy, open, audioSaved, clear: () => setReceipt(''),
     home: {
       heading: <View style={{ alignItems: 'center', gap: spacing.sm, paddingBottom: spacing.xxxl + spacing.sm }}>
         <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface, textAlign: 'center' }]}>{title}</Text>
@@ -112,7 +114,7 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
       actions: <View style={{ alignItems: 'center', gap: spacing.xxxl + spacing.sm, paddingTop: spacing.md }}>
         {micBlocked ? link : <Text style={[typography.body, { fontWeight: '600', color: palette.onSurface }]}>Record audio</Text>}
         {cameraBlocked && !micBlocked ? link : null}
-        {cameraBlocked && micBlocked ? null : <AddCameraButton disabled={busy} onPress={open} />}
+        {cameraBlocked && micBlocked ? null : <AddCameraButton disabled={busy} onPress={() => { void open(); }} />}
       </View>,
       footer: <View style={{ flexGrow: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
         <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48,

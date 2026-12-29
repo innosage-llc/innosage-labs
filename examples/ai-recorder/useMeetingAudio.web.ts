@@ -8,6 +8,7 @@ import { recordingSavedMessage } from './ui/recordFeedback';
 import type { CaptureSetup } from './captureDevices.web';
 
 export function useMeetingAudio() {
+  const [upgradeIncomplete, setUpgradeIncomplete] = useState(false);
   const [phase, setPhase] = useState<CapturePhase>('idle');
   const [message, setMessage] = useState('');
   const [durationMillis, setDuration] = useState(0);
@@ -26,8 +27,10 @@ export function useMeetingAudio() {
     const version = ++listVersion.current;
     setLibraryStatus(value => value === 'error' ? 'loading' : value);
     try {
-      const rows = await listMeetings();
+      let incomplete = false;
+      const rows = await listMeetings(() => { incomplete = true; });
       if (mounted.current && version === listVersion.current) {
+        setUpgradeIncomplete(incomplete);
         setRecordings(rows);
         setLibraryStatus('ready');
       }
@@ -62,7 +65,7 @@ export function useMeetingAudio() {
     return () => window.clearInterval(timer);
   }, [phase]);
 
-  function start(options?: CaptureSetup) {
+  function start(options?: CaptureSetup, publish: typeof saveMeeting = saveMeeting) {
     if (active.current || pendingCopy.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -74,7 +77,7 @@ export function useMeetingAudio() {
       if (updateCurrent()) setPhase('saving');
       const storageName = meetingFilename(blob, recordedAt);
       try {
-        const uri = await saveMeeting(storageName, blob, durationMillis, recordedAt);
+        const uri = await publish(storageName, blob, durationMillis, recordedAt);
         if (updateCurrent()) {
           setSavedUri(uri);
           setDuration(durationMillis);
@@ -117,6 +120,6 @@ export function useMeetingAudio() {
     setPhase('saving');
     running.current.stop();
   }
-  return { phase, message, durationMillis, savedUri, recordings, libraryStatus, available: meetingCaptureSupported(),
+  return { phase, message, durationMillis, savedUri, recordings, libraryStatus, upgradeIncomplete, available: meetingCaptureSupported(),
     captureLabel, unsaved, acknowledgeDownloadedCopy, refresh, start, stop };
 }

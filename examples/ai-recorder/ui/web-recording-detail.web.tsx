@@ -40,9 +40,10 @@ export function WebRecordingDetailShell({
   </div>;
 }
 
-export function WebRecordingTabs({ pane, summary, disabled, onSelect }: Parameters<WebRecordingPresentation['renderTabs']>[0]) {
+export function WebRecordingTabs({ pane, summary, markers, disabled, onSelect }: Parameters<WebRecordingPresentation['renderTabs']>[0]) {
   const tabs: { key: RecordingPane; label: string }[] = [{ key: 'transcript', label: 'Transcript' }];
   if (summary) tabs.push({ key: 'summary', label: 'Summary' });
+  if (markers) tabs.push({ key: 'markers', label: 'Markers' });
   const focus = useRef(new Map<RecordingPane, HTMLButtonElement>());
   function handleKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length

@@ -12,6 +12,9 @@ import {
   importLibraryMedia,
   pickBrowserFile,
   saveImportedVideo,
+  saveFollowUp,
+  finishFollowUp,
+  type saveMeeting,
 } from './meetingLibrary.web';
 import { libraryImportAction } from './libraryImport';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
@@ -70,7 +73,7 @@ function RecorderWebScreen() {
   const [destination, setDestination] = useState<RootDestination>('record');
   const [showPro, setShowPro] = useState(false);
   const [notice, setNotice] = useState('');
-  const [libraryNotice, setLibraryNotice] = useState<LocalNotice>();
+  const [noticeForLibrary, setLibraryNotice] = useState<LocalNotice>();
   const [detailError, setDetailError] = useState('');
   const [serviceLabel, setServiceLabel] = useState<string>();
   const [serviceState, setServiceState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -89,12 +92,61 @@ function RecorderWebScreen() {
     refresh,
     start,
     stop,
+    upgradeIncomplete,
   } = useMeetingAudio();
+  const libraryNotice: LocalNotice | undefined = noticeForLibrary ?? (upgradeIncomplete ? {
+    text: 'Some earlier sessions could not be updated. Close older Recorder tabs, check free space and reload before deleting a recording.',
+    tone: 'error',
+  } : undefined);
   const [, renderVideo] = useReducer(n => n + 1, 0);
   const [video] = useState(() => new VideoSession(mobileCamera(), renderVideo, () => {
     void refresh().catch(() => setLibraryNotice({ text: 'Could not refresh Library status.', tone: 'error' }));
   }));
   const [videoMode, setVideoMode] = useState(video.mobile);
+  const [continuing, setContinuing] = useState<RecordingSummary>();
+  const discard = useRef(false);
+
+  function returnToRecording() {
+    video.publisher = undefined;
+    video.continuationMode = undefined;
+    video.reset();
+    setContinuing(undefined);
+    setVideoMode(video.mobile);
+    setDestination('library');
+  }
+
+  function continueRecording(recording: RecordingSummary) {
+    if (video.locked || unsaved || phase !== 'idle' || !detailNavigation.current?.canSwitch()) return;
+    discard.current = false;
+    video.continuationMode = recording.videoKind;
+    video.reset();
+    setVideoMode(!!recording.videoKind);
+    setContinuing(recording);
+    const publish: typeof saveMeeting = async (name, blob, duration, recordedAt, videos) => {
+      if (!discard.current) {
+        // The durable pending take is recoverable even if the browser closes
+        // mid-encode. It is never published as a second Library item.
+        await saveFollowUp(recording.uri, name, blob, duration, recordedAt, videos);
+        try { await finishFollowUp(recording.uri, name); }
+        catch { /* Detail offers Retry and Discard from the persisted take. */ }
+      }
+      await refresh().catch(() => {});
+      returnToRecording();
+      return recording.uri;
+    };
+    video.publisher = publish;
+    setDestination('record');
+  }
+
+  function cancelContinuation() {
+    discard.current = true;
+    if (video.active) void video.stop();
+    else if (phase === 'recording') stop();
+    else if (video.stage === 'failed' || video.stage === 'incomplete') {
+      video.acknowledgeBackup();
+      returnToRecording();
+    } else returnToRecording();
+  }
   const setup = useCaptureSetup(available && !videoMode);
   useEffect(() => {
     const beforeUnload = (e: BeforeUnloadEvent) => {
@@ -111,7 +163,7 @@ function RecorderWebScreen() {
   }, [video]);
 
   function changeMode(next: boolean) {
-    if (videoMode === next || video.locked || phase !== 'idle' || unsaved || video.mobile) return;
+    if (continuing || videoMode === next || video.locked || phase !== 'idle' || unsaved || video.mobile) return;
     video.reset();
     setVideoMode(next);
     setNotice('');
@@ -276,7 +328,7 @@ function RecorderWebScreen() {
   }
 
   function navigate(next: RootDestination) {
-    if (video.locked || !canSwitchDestination(phase) || libraryActionBusy || next === destination || (selectedUri && !detailNavigation.current?.canSwitch())) {
+    if (continuing || video.locked || !canSwitchDestination(phase) || libraryActionBusy || next === destination || (selectedUri && !detailNavigation.current?.canSwitch())) {
       return;
     }
     dispatchHandoff({ type: 'leave' });
@@ -333,10 +385,10 @@ function RecorderWebScreen() {
       stop();
       return;
     }
-    if (videoMode || !available || phase !== 'idle' || unsaved || libraryActionBusy || selectedUri || !setup.canStart()) return;
+    if (videoMode || !available || phase !== 'idle' || unsaved || libraryActionBusy || (!continuing && selectedUri) || !setup.canStart()) return;
     // Invoke synchronously inside the tap callback before any await so browser capture keeps user activation.
-    start({ surface: setup.surface, microphoneId: setup.microphoneId });
-    closePlayback();
+    start({ surface: setup.surface, microphoneId: setup.microphoneId }, video.publisher);
+    if (!continuing) closePlayback();
     dispatchHandoff({ type: 'reset' });
     setNotice('');
     setLibraryNotice(undefined);
@@ -351,6 +403,7 @@ function RecorderWebScreen() {
   function handleAcknowledgeUnsavedCopy() {
     setDownloadedUnsavedCopy(false);
     acknowledgeDownloadedCopy();
+    if (continuing) returnToRecording();
   }
 
   async function handleVideoImport() {
@@ -413,9 +466,9 @@ function RecorderWebScreen() {
     showRecording(uri);
   }
 
-  async function copyRecordingForTranscript(sourceUri: string, plainRevision?: string) {
+  async function copyRecordingForTranscript(ownerUri: string, sourceUri: string, plainRevision?: string) {
     const requestId = ++selectionRequest.current;
-    const newUri = await copyMeetingForTranscription(sourceUri, plainRevision);
+    const newUri = await copyMeetingForTranscription(sourceUri, plainRevision, ownerUri);
     await refresh();
     if (requestId !== selectionRequest.current) return;
     setSelectedUri(newUri);
@@ -494,7 +547,7 @@ function RecorderWebScreen() {
     <RootShell
       selected={destination}
       onSelect={navigate}
-      enabled={!video.locked && canSwitchDestination(phase) && !libraryActionBusy && (!selectedUri || !detailControls.locked)}
+      enabled={!continuing && !video.locked && canSwitchDestination(phase) && !libraryActionBusy && (!selectedUri || !detailControls.locked)}
       libraryImport={libraryImport}
       compactDetailBack={selectedRecording ? { ...detailControls, onPress: () => detailNavigation.current?.back() } : undefined}
     >
@@ -601,6 +654,16 @@ function RecorderWebScreen() {
           </Text>
         </View>
       ) : null}
+      {continuing && <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, gap: spacing.xs }}>
+        <Text style={[typography.body, { color: palette.onSurface }]}>Continue recording · {continuing.label}</Text>
+        <Text style={[typography.caption, { color: palette.onSurfaceVariant }]}>
+          {formatRecordingTime(continuing.durationSeconds ?? 0)} · {continuing.videoKind === 'screen-camera'
+            ? 'Screen + camera' : continuing.videoKind ? 'Camera' : 'Audio'}
+        </Text>
+        {!unsaved && <ActionButton title={video.locked || phase === 'recording' ? 'Discard this attempt' : 'Cancel'}
+          fullWidth={false} variant="text" disabled={video.stage === 'saving' || phase === 'saving' || phase === 'starting'}
+          onPress={cancelContinuation} />}
+      </View>}
       {destination === 'record' ? (
         videoMode ? <VideoCapture session={video} changeMode={changeMode} /> : unsaved ? (
           <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
@@ -726,8 +789,9 @@ function RecorderWebScreen() {
           </View> : undefined}
           detail={selectedRecording ? <BrowserRecordingDetail key={selectedRecording.uri} recording={selectedRecording}
             disabled={phase !== 'idle' || importing} deleting={deleting} message={detailError} editCopy={editDetailCopy}
+            onContinue={() => continueRecording(selectedRecording)}
             onBack={closePlayback} onVideoSaved={openSmallerVideo} onLibraryRefresh={refresh} registerNavigation={registerDetailNavigation}
-            onCopy={revision => copyRecordingForTranscript(selectedRecording.uri, revision)}
+            onCopy={(file, revision) => copyRecordingForTranscript(selectedRecording.uri, file.uri, revision)}
             onDelete={() => { void handleDeleteRecording(selectedRecording); }} /> : undefined}
         />
       )}

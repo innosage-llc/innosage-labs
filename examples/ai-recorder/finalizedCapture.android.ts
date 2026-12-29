@@ -12,8 +12,8 @@ export function getFinalizedCapture(
   }>('RecorderUpload');
   return {
     recover: () => native.recoverFinalizedRecordings(),
-    prepare: () => recorder.prepareToRecordAsync({ ...options,
-      directory: 'document', fileName: `Recording-${Date.now()}-${randomUUID()}`,
+    prepare: name => recorder.prepareToRecordAsync({ ...options,
+      directory: 'document', fileName: name ?? `Recording-${Date.now()}-${randomUUID()}`,
     }),
     save: uri => native.commitFinalizedRecording(uri),
   };
@@ -25,3 +25,6 @@ export function forgetLocalCapture(name: string) {
   const source = new File(new Directory(Paths.document, 'Audio'), name);
   if (source.exists) source.delete();
 }
+
+export function hasStoppedCapture(_name: string) { return false; }
+export async function restoreStoppedCapture(_name: string): Promise<void> { throw new Error('Recording changed.'); }

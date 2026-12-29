@@ -134,6 +134,18 @@ test('screen integration binds current playback in a layout lifetime and starts 
   assert.equal(layoutBindings[0].arguments[1].getText(ast),'[session, player]');assert.equal(starts.length,1);assert.equal(starts[0].arguments.length,0);
 });
 
+test('a continuation cannot start after losing focus and a retry retains its private filename', async () => {
+  const names = [];
+  const f = fixture({prepare: async name => {names.push(name);}});
+  await f.session.startContinuation('Recording-lost', () => false);
+  assert.equal(f.session.getSnapshot().phase, 'idle');
+  assert.deepEqual(names, []);
+  assert(!f.calls.includes('record'));
+  await f.session.startContinuation('Recording-safe', () => true);
+  assert.deepEqual(names, ['Recording-safe']);
+  assert.equal(f.session.getSnapshot().phase, 'recording');
+});
+
 test('startup recovery locks capture until it settles and runs once per owner', async () => {
   const gate=deferred();let recoveries=0,prepares=0;
   const f=fixture({recover:()=>{recoveries++;return gate.promise;},prepare:async()=>{prepares++;}});
@@ -185,9 +197,12 @@ test('persistent Android preparation retains the SDK AAC preset across normaliza
     expo:{requireNativeModule:()=>native},'expo-crypto':{randomUUID:()=> '12345678-1234-1234-1234-123456789abc'},
   });
   const owner = load('./captureOwner.ts', {
-    'react-native':{Platform},'./finalizedCapture':adapter,
+    'react-native':{Platform:{...Platform,Version:35}, PermissionsAndroid:{
+      PERMISSIONS:{POST_NOTIFICATIONS:'notifications'},check:async()=>true}},'./finalizedCapture':adapter,
     'expo-audio':{AudioModule:{AudioRecorder:Recorder},RecordingPresets,
-      requestRecordingPermissionsAsync:async()=>({granted:true}),requestNotificationPermissionsAsync:async()=>{},setAudioModeAsync:async()=>{}},
+      getRecordingPermissionsAsync:async()=>({granted:true}),
+      requestRecordingPermissionsAsync:async()=>assert.fail('duplicate microphone prompt'),
+      requestNotificationPermissionsAsync:async()=>assert.fail('duplicate notification prompt'),setAudioModeAsync:async()=>{}},
     'expo-file-system':{},'./captureSession':{CaptureSession},
     './audioShareFilename':load('./audioShareFilename.ts'),
     './ui/recordFeedback':{microphonePermissionMessage:()=>'',recordingSavedMessage:'Saved'},
@@ -211,7 +226,7 @@ test('ordinary iPhone capture clears the preceding enrollment filename', async (
   const owner = load('./captureOwner.ts', {
     'react-native': { Platform: { OS: 'ios' } }, './finalizedCapture': { getFinalizedCapture: () => undefined },
     'expo-audio': { AudioModule: { AudioRecorder: Recorder }, RecordingPresets: { HIGH_QUALITY: preset },
-      requestRecordingPermissionsAsync: async () => ({ granted: true }), setAudioModeAsync: async () => {} },
+      getRecordingPermissionsAsync: async () => ({ granted: true }), setAudioModeAsync: async () => {} },
     'expo-file-system': {}, './captureSession': { CaptureSession },
     './audioShareFilename': load('./audioShareFilename.ts'),
     './ui/recordFeedback': { microphonePermissionMessage: () => '', recordingSavedMessage: 'Saved' },
@@ -271,9 +286,10 @@ test('capture-local metadata is available before recovery and a denied sidecar w
       save: async () => { entries.set(savedUri, 'audio'); return savedUri; },
     };
     const owner = load('./captureOwner.ts', {
-      'react-native': { Platform: { OS: 'android' } },
+      'react-native': { Platform: { OS: 'android', Version: 32 } },
       './finalizedCapture': { getFinalizedCapture: () => adapter },
       'expo-audio': { AudioModule: { AudioRecorder: Recorder }, RecordingPresets: { HIGH_QUALITY: {} },
+        getRecordingPermissionsAsync: async () => ({ granted: false }),
         requestRecordingPermissionsAsync: async () => ({ granted: true }), requestNotificationPermissionsAsync: async () => {},
         setAudioModeAsync: async () => {} },
       'expo-file-system': { Directory, File, Paths: { document: new Directory('file:///document') } },

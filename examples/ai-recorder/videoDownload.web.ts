@@ -29,14 +29,15 @@ async function archive(files: [string, Blob][]) {
   return new Blob(chunks, { type: 'application/zip' });
 }
 
-export async function downloadVideos(name: string, videos: VideoSources, backupAudio?: Blob) {
+export async function downloadVideos(name: string, videos: VideoSources, backupAudio?: Blob,
+  start?: (download: () => void) => Promise<void>) {
   const base = name.replace(/\.[^.]+$/, '');
   const files: [string, Blob][] = [];
   for (const [source, blob] of Object.entries(videos)) {
     if (blob?.size) files.push([base + '-' + source + (blob.type.startsWith('video/mp4') ? '.mp4' : '.webm'), blob]);
   }
   if (backupAudio?.size) files.push([name, backupAudio]);
-  return downloadSelection(base, files);
+  return downloadSelection(base, files, start);
 }
 
 export async function downloadSelection(base: string, files: [string, Blob][], start?: (download: () => void) => Promise<void>) {

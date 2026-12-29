@@ -1,3 +1,5 @@
+import { keyRange, sessionPrefix, sourceKey, storedSource, transferSettings } from './sessionKeys.web.ts';
+import { appendTake, totalMs, type Timeline } from './continuation.ts';
 import { importLibraryMedia as runImport, type ImportSelection } from './libraryImport.ts';
 import { renderEditedAudio, unsupportedCodec } from './editedAudio.web.ts';
 import { subtitleMediaMessage } from './subtitleMediaErrors.ts';
@@ -7,8 +9,20 @@ import { recorderDatabase, transaction } from './browserDatabase.web';
 import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
+// Only absence of the actual row is permanent. A failed transaction or
+// unreadable Blob must remain retryable and must never imply removal.
+export class MissingSessionSource extends Error {
+  constructor() { super('Session source unavailable.'); }
+}
+
 export type VideoSources = { camera: Blob; screen?: Blob };
-type AudioEntry = { originalVideoBytes?: number; videos?: VideoSources; name: string; content: Blob; durationMillis?: number; audioDurationMillis?: number; audioEditPolicy?: 1; audioRecoveryFor?: string; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
+type AudioEntry = {
+  storageKey?: string;
+  timeline?: Timeline;
+  joined?: { content: Blob; videos?: VideoSources };
+  parent?: string;
+  pending?: { take: AudioEntry | { name: string }; expected: string };
+  originalVideoBytes?: number; videos?: VideoSources; name: string; content: Blob; durationMillis?: number; audioDurationMillis?: number; audioEditPolicy?: 1; audioRecoveryFor?: string; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
 export type RecordingAudioProof = Pick<AudioEntry, 'name' | 'videos' | 'content' | 'audioEditPolicy'>;
 export type RecordingRow = Omit<AudioEntry, 'content'> & { content: Blob | string };
 // Keep this private derivative in the existing owner deletion range. A tab
@@ -20,11 +34,57 @@ export function verifiedImportedAudio(owner: Pick<AudioEntry, 'name' | 'videos'>
     audio?.name === importedAudioKey(owner.name) && audio.content instanceof Blob &&
     !!audio.content.size && (owner.videos.camera.type === 'video/webm' || audio.audioEditPolicy === 1);
 }
-export function readRecordingRows(name: string): Promise<RecordingRow[]> {
-  // Owns one readonly snapshot: the main record, its visible documents and the
-  // companion, if any. An in-flight deletion cannot split the two reads.
-  return transaction('files', 'readonly', store =>
-    store.getAll(IDBKeyRange.bound(name, name + '.\uffff')));
+// WebKit can lose access to an IndexedDB Blob for the rest of the browser
+// process if the row is replaced with a reference to the same backing file.
+// Stage new takes under their final key. Publishing only swaps the render and
+// timeline, never the sources. The pointer contains no media, so discarding it
+// doesn't rewrite the last successful render either.
+const pendingKey = (name: string) => name + '.pending-session';
+const sessionsKey = (name: string) => name + '.joined-sessions';
+export function privateRecordingKey(name: string, key: string) {
+  return key.startsWith(sessionPrefix(name)) || key === importedAudioKey(name) || key === pendingKey(name) || key === sessionsKey(name);
+}
+type StoredRow = RecordingRow | Pick<AudioEntry, 'name' | 'pending' | 'timeline' | 'durationMillis' | 'joined'>;
+function recordingRows(entries: StoredRow[]): RecordingRow[] {
+  const byName = new Map(entries.map(row => [row.name, row]));
+  const rows: RecordingRow[] = [];
+  for (const entry of entries) {
+    if (!('content' in entry)) continue;
+    const sessions = byName.get(sessionsKey(entry.name));
+    const waiting = byName.get(pendingKey(entry.name));
+    rows.push(!sessions && !waiting ? entry : {
+      ...entry,
+      pending: waiting?.pending ?? entry.pending,
+      timeline: sessions?.timeline ?? entry.timeline,
+      joined: sessions?.joined ?? entry.joined,
+      durationMillis: sessions?.durationMillis ?? entry.durationMillis,
+    });
+  }
+  return rows;
+}
+function ownerRange(name: string) {
+  return IDBKeyRange.bound(name, name + '.\uffff');
+}
+export async function readRecordingRows(name: string, owner?: string): Promise<RecordingRow[]> {
+  // Source and documents are always read together. Bare URIs (for example
+  // upload duration checks) can also refer to a hidden session by logical ID.
+  const read = async (key: string) => recordingRows(await transaction('files', 'readonly',
+    store => store.getAll(ownerRange(key))));
+  let key = owner && owner !== name ? sourceKey(owner, name) : name;
+  let entries = await read(key);
+  if (!entries.some(row => row.name === key)) {
+    if (!owner) {
+      const keys = await transaction('files', 'readonly', store => store.getAllKeys());
+      const located = storedSource(keys, name);
+      if (!located || located === key) return [];
+      key = located;
+    } else {
+      key = name;
+    }
+    entries = await read(key);
+  }
+  if (key === name) return entries.filter(row => !row.name.startsWith(sessionPrefix(name)));
+  return entries.map(row => ({ ...row, name: name + row.name.slice(key.length), storageKey: row.name }));
 }
 export function effectiveRecording(rows: ReadonlyMap<string, RecordingRow>, name: string): AudioEntry | undefined {
   const row = rows.get(name);
@@ -64,9 +124,71 @@ export async function saveMeeting(name: string, content: Blob, durationMillis: n
   return recordingPrefix + name;
 }
 
-export async function listMeetings(): Promise<RecordingSummary[]> {
-  const entries: Array<AudioEntry | {name:string; content:string}> = await transaction('files', 'readonly', files => files.getAll());
-  return entries.filter((row): row is AudioEntry => row.content instanceof Blob && recordingName(row.name) === row.name)
+// Early private builds kept committed or staged sources at independent keys.
+// Adopt only an exact parent link, never a title or recording-date match.
+// An old tab may delete the owner while bytes are being detached. Read the
+// current owner, source and all references again in the write transaction.
+async function reconcileOldSources(rows: RecordingRow[], warn: () => void) {
+  const names = new Set(rows.map(row => row.name));
+  for (const row of rows) {
+    const { name: id, parent } = row;
+    if (!parent || id === parent || recordingName(id) !== id || recordingName(parent) !== parent ||
+        !id.startsWith('Recording-') || !(row.content instanceof Blob) || row.timeline || row.pending || row.joined) continue;
+    try {
+      const bytes = row.content.size;
+      const media = names.has(parent) ? await independentMedia({ content: row.content, videos: row.videos }) : undefined;
+      const db = await recorderDatabase();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['files', 'settings'], 'readwrite');
+        const files = tx.objectStore('files');
+        const all = files.getAll();
+        const current = files.get(id);
+        current.onsuccess = () => {
+          const child: AudioEntry | undefined = current.result;
+          if (child?.name !== id || child.parent !== parent || child.timeline || child.pending || child.joined ||
+              !(child.content instanceof Blob) || child.content.size !== bytes || child.recordedAt !== row.recordedAt) return;
+          const raw: StoredRow[] = all.result;
+          const snapshot = recordingRows(raw);
+          const owner = snapshot.find(item => item.name === parent);
+          const refs = snapshot.filter(item => item.pending?.take.name === id || item.timeline?.takes.some(t => t.id === id));
+          const documents = snapshot.filter(item => item.name.startsWith(id + '.'));
+          if (documents.some(item => typeof item.content !== 'string') || snapshot.some(item => item.name === sourceKey(parent, id))) return;
+          if (owner) {
+            if (!media || owner.parent || !(owner.content instanceof Blob) || refs.length !== 1 || refs[0] !== owner) return;
+            const name = sourceKey(parent, id);
+            files.add({ ...child, ...media, name }, name);
+            for (const doc of documents) {
+              const key = sourceKey(parent, doc.name);
+              files.add({ ...doc, name: key }, key);
+            }
+          } else if (!child.recordedAt || !child.durationMillis || child.audioRecoveryFor || refs.length ||
+              raw.some(item => item.name === parent || item.name.startsWith(parent + '.') ||
+                ('parent' in item && item.parent === id) || item.pending?.take.name === id ||
+                item.timeline?.takes.some(t => t.id === id))) {
+            // Ambiguous or partly present. Do not infer a deletion.
+            return;
+          }
+          // Either the source and its documents were moved above, or the
+          // unreferenced old source outlived deletion of its entire owner.
+          files.delete(id);
+          files.delete(keyRange(id));
+          transferSettings(tx.objectStore('settings'), id, owner?.name);
+        };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error('Could not update session storage.'));
+      });
+    } catch {
+      // Another tab may have an older version open. Leave an interrupted
+      // move intact and keep the rest of the Library usable.
+      warn();
+    }
+  }
+}
+
+export async function listMeetings(onUpgradeFailure?: () => void): Promise<RecordingSummary[]> {
+  const entries = recordingRows(await transaction('files', 'readonly', files => files.getAll()));
+  await reconcileOldSources(entries, onUpgradeFailure ?? (() => {}));
+  return entries.filter((row): row is AudioEntry => row.content instanceof Blob && !('parent' in row && row.parent) && recordingName(row.name) === row.name)
     .map(entry => {
       const { name, label, durationMillis } = entry;
       const storageTime = Number(name.split('-')[1]);
@@ -82,15 +204,187 @@ export async function listMeetings(): Promise<RecordingSummary[]> {
         durationSeconds: durationMillis === undefined ? undefined : durationMillis / 1000 };
     }).sort((a, b) => b.createdAt - a.createdAt);
 }
-export async function readMeetingEntry(uri: string, { playback = false } = {}): Promise<AudioEntry> {
+export async function readMeetingEntry(uri: string, { playback = false, owner }: { playback?: boolean; owner?: string } = {}): Promise<AudioEntry> {
   const name = fileNameFromURI(uri);
-  const rows = await readRecordingRows(name);
+  const rows = await readRecordingRows(name, owner);
   const entry = effectiveRecording(new Map(rows.map(row => [row.name, row])), name);
+  if (owner && owner !== name && !rows.some(row => row.name === name)) throw new MissingSessionSource();
   if (!(entry?.content instanceof Blob) || (!entry.content.size && !(playback && entry.videos))) {
     throw new Error('This recording is unavailable in this browser.');
   }
-  return entry;
+  return playback && entry.joined ? { ...entry, ...entry.joined } : entry;
 }
+
+// A recording ID names immutable media. A publication adds a new generation
+// with a different ordered list of take IDs. Never hand an old render to the
+// browser after a different generation has replaced it.
+export function mediaIdentity(entry: AudioEntry) {
+  const description = (blob?: Blob) => blob && [blob.size, blob.type];
+  return JSON.stringify([entry.name, entry.recordedAt, entry.timeline?.takes.map(take => take.id),
+    description(entry.content), description(entry.videos?.camera), description(entry.videos?.screen)]);
+}
+export class RecordingChanged extends Error {}
+export class IncompleteSession extends Error {}
+
+// Use the same serialization point as deletion. Schedule the final synchronous
+// browser action from the read callback. Encoding, ZIP preparation and system
+// choosers must never be awaited while holding this transaction open.
+export async function withSavedMedia<T>(uri: string, expected: string, use: (entry: AudioEntry) => T | Promise<T>,
+  source?: string): Promise<T> {
+  const name = fileNameFromURI(uri);
+  const db = await recorderDatabase();
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction('files', 'readonly');
+    const files = tx.objectStore('files');
+    const owner = files.get(name);
+    const generation = files.get(sessionsKey(name));
+    const prepared = name.startsWith('Import-') ? files.get(importedAudioKey(name)) : undefined;
+    const child = source && source !== name ? files.get(sourceKey(name, source)) : undefined;
+    const earlier = child ? files.get(source!) : undefined;
+    tx.onabort = () => reject(tx.error ?? new Error('Could not check the recording.'));
+    (earlier ?? prepared ?? generation).onsuccess = () => {
+      try {
+        const rows = recordingRows([owner.result, generation.result, prepared?.result].filter(Boolean));
+        const entry = effectiveRecording(new Map(rows.map(row => [row.name, row])), name);
+        if (!entry || entry.parent) throw new RecordingChanged();
+        const playback = entry.joined ? { ...entry, ...entry.joined } : entry;
+        if (mediaIdentity(playback) !== expected) throw new RecordingChanged();
+        if (source && (child || entry.timeline)) {
+          // A usable render does not prove that a selected source is still
+          // available. Check every required component at the point of release.
+          const take = child ? child.result ?? earlier?.result : entry;
+          const key = child?.result ? sourceKey(name, source) : source;
+          const timeline = entry.timeline;
+          if (!timeline?.takes.some(item => item.id === source)) throw new RecordingChanged();
+          const present = (blob: unknown) => blob instanceof Blob && blob.size > 0;
+          if (take?.name !== key || (child && take.parent !== name) || !present(take.content) ||
+              (timeline.mode !== 'audio' && !present(take.videos?.camera)) ||
+              (timeline.mode === 'screen-camera' && !present(take.videos?.screen))) throw new IncompleteSession();
+        }
+        resolve(use(playback));
+      } catch (error) { reject(error); }
+    };
+  });
+}
+
+function mode(entry: AudioEntry): Timeline['mode'] {
+  return entry.videos?.screen ? 'screen-camera' : entry.videos ? 'camera' : 'audio';
+}
+function last(entry: Pick<AudioEntry, 'name' | 'timeline'>) {
+  return entry.timeline?.takes.at(-1)?.id ?? entry.name;
+}
+
+// The owner, current generation and exact attempt must still agree after
+// encoding. Requests in this transaction are ordered even across tabs.
+async function updateOwner(uri: string, id: string,
+  change: (owner: AudioEntry, files: IDBObjectStore, child?: AudioEntry) => void) {
+  const name = fileNameFromURI(uri);
+  if (recordingName(id) !== id || id === name) throw new Error('Invalid session.');
+  await transaction('files', 'readwrite', files => {
+    const request = files.getAll(ownerRange(name));
+    const child = files.get(sourceKey(name, id));
+    child.onsuccess = () => {
+      try {
+        const entry = recordingRows(request.result).find(row => row.name === name);
+        if (!entry || entry.parent || !(entry.content instanceof Blob)) throw new Error('Unknown recording.');
+        change({ ...entry, content: entry.content }, files, child.result);
+      } catch { files.transaction.abort(); }
+    };
+    return request;
+  });
+}
+
+export async function saveFollowUp(uri: string, name: string, content: Blob, durationMillis: number, recordedAt: number,
+  videos?: VideoSources) {
+  const take = { name, content, durationMillis, recordedAt, videos };
+  if (!content.size || videos?.camera.size === 0 || videos?.screen?.size === 0) throw new Error('Incomplete session.');
+  await updateOwner(uri, name, (owner, files) => {
+    if (owner.timeline?.takes.some(item => item.id === name)) return;
+    if (mode(owner) !== mode(take) || (owner.pending && owner.pending.take.name !== name)) throw new Error('Session conflict.');
+    if (owner.pending) return;
+    const storage = sourceKey(owner.name, name);
+    files.add({ ...take, name: storage, parent: owner.name }, storage);
+    const key = pendingKey(owner.name);
+    files.add({ name: key, pending: { take: { name }, expected: last(owner) } }, key);
+  });
+}
+
+// Only old previews embedded pending media in the owner. To physically remove
+// it without persisting another reference to the replaced row, detach every
+// surviving stream before opening the transaction. A read failure changes nothing.
+async function independentMedia({ content, videos }: NonNullable<AudioEntry['joined']>) {
+  return {
+    content: await snapshotBlob(content),
+    ...(videos ? { videos: {
+      camera: await snapshotBlob(videos.camera),
+      ...(videos.screen ? { screen: await snapshotBlob(videos.screen) } : {}),
+    } } : {}),
+  };
+}
+
+export async function finishFollowUp(uri: string, id: string, discard = false) {
+  const name = fileNameFromURI(uri);
+  const owner = (await readRecordingRows(name)).find(entry => entry.name === name);
+  if (!owner || owner.parent || !(owner.content instanceof Blob)) throw new Error('Unknown recording.');
+  if (owner.timeline?.takes.some(item => item.id === id)) return;
+  const pending = owner.pending;
+  if (!pending || pending.take.name !== id || last(owner) !== pending.expected) throw new Error('Recording changed.');
+  const legacy = 'content' in pending.take;
+  const retained = legacy && await independentMedia({ content: owner.content, videos: owner.videos });
+  const previous = legacy && discard && owner.joined ? await independentMedia(owner.joined) : undefined;
+  const commit = (publication?: { timeline: Timeline; joined: NonNullable<AudioEntry['joined']>; child?: AudioEntry }) =>
+    updateOwner(uri, id, (entry, files, child) => {
+      if (entry.pending?.take.name !== id || entry.pending.expected !== pending.expected ||
+          ('content' in entry.pending.take) !== legacy || last(entry) !== pending.expected ||
+          entry.timeline?.takes.some(take => take.id === id)) throw new Error('Recording changed.');
+      const storage = sourceKey(name, id);
+      if (retained) {
+        files.put({ ...entry, ...retained, pending: undefined, joined: previous }, name);
+        if (publication?.child) files.add({ ...publication.child, name: storage, parent: name }, storage);
+      } else {
+        if (discard && child === undefined) {
+          // A tab running the first preview could expose the staged source
+          // to deletion. Retire only the exact reference the user discarded,
+          // after checking both possible source locations in this transaction.
+          const earlier = files.getKey(id);
+          earlier.onsuccess = () => {
+            if (earlier.result !== undefined) { files.transaction.abort(); return; }
+            files.delete(pendingKey(name));
+          };
+          return;
+        }
+        if (child?.parent !== name || child.name !== storage) throw new Error('Missing session.');
+        files.delete(pendingKey(name));
+        if (!publication) { files.delete(storage); files.delete(keyRange(storage)); }
+      }
+      if (publication) {
+        const { timeline, joined } = publication;
+        const key = sessionsKey(name);
+        files.put({ name: key, timeline, joined, durationMillis: totalMs(timeline) }, key);
+      }
+    });
+  if (discard) return commit();
+
+  const take = 'content' in pending.take ? pending.take : await readMeetingEntry(recordingPrefix + id, { owner: name });
+  if (!legacy && take.parent !== name) throw new Error('Missing session.');
+  const source = { ...owner, content: owner.content };
+  const parent = owner.timeline ?? { mode: mode(source), takes: [{ id: name,
+    recordedAt: owner.recordedAt ?? Number(name.split('-')[1]), durationMs: owner.durationMillis ?? 0 }] };
+  const sources = await Promise.all(parent.takes.map(async ({ id }) => {
+    if (id === name) return source;
+    const saved = await readMeetingEntry(recordingPrefix + id, { owner: name });
+    if (saved.parent !== name) throw new Error('Missing session.');
+    return saved;
+  }));
+  const { joinRecording } = await import('./joinedRecording.web');
+  const { clocks, ...joined } = await joinRecording([...sources, take]);
+  const measured = { ...parent, takes: parent.takes.map((take, i) => ({ ...take, durationMs: clocks[i] })) };
+  const timeline = appendTake(measured, pending.expected, mode(take),
+    { id, recordedAt: take.recordedAt!, durationMs: clocks.at(-1)! });
+  const child = legacy ? { ...take, ...await independentMedia(take) } : undefined;
+  await commit({ timeline, joined, child });
+}
+
 export async function readMeetingAudio(uri: string) {
   const row = await readMeetingEntry(uri);
   if (!canUseSavedAudio(row)) throw new Error(unverifiedVideoAudio);
@@ -320,51 +614,77 @@ export async function saveImportedVideo(file: globalThis.File, signal: AbortSign
   signal.throwIfAborted();
   // A File or a slice of it can retain a path to the picker file even after
   // IndexedDB commits. Snapshot bounded pieces so moving it cannot break playback.
+  return saveVideoItem(file.name, await snapshotBlob(file, mime, signal), durationMillis, signal);
+}
+
+async function snapshotBlob(file: Blob, type = file.type, signal?: AbortSignal) {
   const parts: Blob[] = [];
   const chunkSize = 4 * 1024 * 1024;
   for (let start = 0; start < file.size; start += chunkSize) {
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     const bytes = await file.slice(start, start + chunkSize).arrayBuffer();
     parts.push(new Blob([bytes]));
   }
-  signal.throwIfAborted();
-  const camera = new Blob(parts, { type: mime });
-  if (camera.size !== file.size) throw new Error('Could not read the entire video. Try importing it again.');
-  return saveVideoItem(file.name, camera, durationMillis, signal);
+  signal?.throwIfAborted();
+  const copy = new Blob(parts, { type });
+  if (copy.size !== file.size) throw new Error('Could not read the entire recording. Try again.');
+  return copy;
 }
 
 // Each generated file has its own immutable movie, document namespace and
 // local audio slot. A copy never inherits a transcript or an upload operation.
 export async function saveVideoItem(label: string, camera: Blob, durationMillis: number | undefined,
-  signal: AbortSignal, originalVideoBytes?: number) {
+  signal: AbortSignal, originalVideoBytes?: number, sourceUri?: string) {
   const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
   const entry: AudioEntry = {
     name, label, recordedAt: null, durationMillis, videos: { camera }, originalVideoBytes,
     content: new Blob([], { type: 'audio/mp4' }),
   };
   try {
-    await transaction('files', 'readwrite', files => files.add(entry, name), signal);
+    await transaction('files', 'readwrite', files => {
+      if (sourceUri) requireStoredSource(files, fileNameFromURI(sourceUri));
+      return files.add(entry, name);
+    }, signal);
   } catch {
     throw new Error('Could not save the video in this browser. Check available storage and try again.');
   }
   return recordingPrefix + name;
 }
 
-export async function copyMeetingForTranscription(uri: string, plainRevision?: string) {
+// A conversion or copy can finish after deletion. Validate the original
+// in the transaction that would create the new Library item.
+function requireStoredSource(files: IDBObjectStore, name: string, parent?: string) {
+  const request = files.get(name);
+  request.onsuccess = () => {
+    if (!(request.result?.content instanceof Blob) || request.result.parent !== parent) files.transaction.abort();
+  };
+}
+export async function copyMeetingForTranscription(uri: string, plainRevision?: string, ownerUri = uri) {
   const source = await readMeetingEntry(uri);
+  const owner = ownerUri === uri ? source : await readMeetingEntry(ownerUri);
+  const take = owner.timeline?.takes.find(item => item.id === source.name);
+  if (owner.parent || (owner.timeline && owner.timeline.takes[0]?.id !== owner.name)
+    || (source !== owner && (source.parent !== owner.name || !take))) {
+    throw new Error('This session does not belong to the recording.');
+  }
   if (!canUseSavedAudio(source)) throw new Error(unverifiedVideoAudio);
   const name = 'Recording-' + Date.now() + '-' + crypto.randomUUID() + source.name.slice(source.name.lastIndexOf('.'));
+  // A copy must outlive the selected take, including on WebKit.
+  const content = await snapshotBlob(source.content);
   await transaction('files', 'readwrite', files => {
-    const added = files.add({
-      ...source, videos: undefined, name, recordedAt: source.recordedAt ?? null,
-      durationMillis: source.audioDurationMillis ?? source.durationMillis,
+    const copy: AudioEntry = {
+      name, content, recordedAt: source.recordedAt ?? null,
+      durationMillis: source.audioDurationMillis ?? take?.durationMs ?? source.durationMillis,
       label: source.label || new Date(Number(source.name.split('-')[1])).toLocaleString(),
-    }, name);
+    };
+    requireStoredSource(files, owner.name);
+    if (source !== owner) requireStoredSource(files, source.storageKey ?? source.name, owner.name);
+    const added = files.add(copy, name);
     if (plainRevision !== undefined) {
       const revision = name + '.revision.txt';
       files.add({ name: revision, content: plainRevision }, revision);
       for (const suffix of ['.original.txt', '.speakers.json']) {
-        const request = files.get(source.name + suffix);
+        const request = files.get((source.storageKey ?? source.name) + suffix);
         request.onsuccess = () => {
           if (!request.result) return;
           const copiedName = name + suffix;
@@ -382,12 +702,26 @@ export async function deleteMeeting(uri: string) {
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(['files', 'settings'], 'readwrite');
     const files = tx.objectStore('files');
-    files.delete(name);
-    files.delete(IDBKeyRange.bound(name + '.', name + '.\uffff'));
     const settings = tx.objectStore('settings');
-    settings.delete('value:transcription.' + name);
-    const sessionPrefix = 'value:pro.session.' + name + '.';
-    settings.delete(IDBKeyRange.bound(sessionPrefix, sessionPrefix + '\uffff'));
+    function remove(key: string) {
+      files.delete(key);
+      files.delete(keyRange(key));
+      settings.delete('value:transcription.' + key);
+      const sessionPrefix = 'value:pro.session.' + key + '.';
+      settings.delete(IDBKeyRange.bound(sessionPrefix, sessionPrefix + '\uffff'));
+    }
+    const request = files.getAll(ownerRange(name));
+    request.onsuccess = () => {
+      const owner = recordingRows(request.result).find(row => row.name === name);
+      if (owner?.parent) { tx.abort(); return; }
+      const children = owner?.timeline?.takes.slice(1).map(take => take.id) ?? [];
+      if (owner?.pending && !('content' in owner.pending.take)) children.push(owner.pending.take.name);
+      for (const id of children) {
+        const child = files.get(id);
+        child.onsuccess = () => { if (child.result?.parent === name) remove(id); };
+      }
+      remove(name);
+    };
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('Could not delete the recording.'));
   });

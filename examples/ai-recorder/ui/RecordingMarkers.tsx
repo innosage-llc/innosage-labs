@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { File } from '../recorderFiles';
-import { readRecordingMarkers, recordingMarkerSuffix, recordingPlayhead, type RecordingMarker } from '../recordingMarkers';
+import { recordingPlayhead, type RecordingMarker } from '../recordingMarkers';
 import { recordingDeletionPending } from '../recordingDeletion';
-import { saveRecordingText } from '../saveRecordingText';
+import { appendMarker, loadMarkers, watchMarkers } from '../recordingMarkerStorage';
 import { inCompletionLane } from '../transcriptCompletion';
 import { ActionButton } from './ActionButton';
 import { formatRecordingTime } from './recording-display';
@@ -28,20 +28,17 @@ export function RecordingMarkers({ recording, position, currentPosition, duratio
   const savingRef = useRef(false);
   const uri = recording.uri;
   const lane = new File(recording.parentDirectory, recording.name + '.original.txt').uri;
-  const markerFile = () => new File(recording.parentDirectory, recording.name + recordingMarkerSuffix);
-  async function load() {
-    const file = markerFile();
-    return file.exists ? readRecordingMarkers(await file.text()) : [];
-  }
   useEffect(() => {
     let open = true;
     setReading(true);
-    void inCompletionLane(lane, load).then(result => {
+    const refresh = () => void inCompletionLane(lane, () => loadMarkers(recording)).then(result => {
       if (open) { setMarkers(result); setProblem(''); }
     }).catch(() => {
       if (open) setProblem('Could not read the saved markers.');
     }).finally(() => { if (open) setReading(false); });
-    return () => { open = false; };
+    const unsubscribe = watchMarkers(recording, refresh);
+    refresh();
+    return () => { open = false; unsubscribe(); };
   }, [uri]);
 
   async function add() {
@@ -53,11 +50,7 @@ export function RecordingMarkers({ recording, position, currentPosition, duratio
     try {
       const updated = await inCompletionLane(lane, async () => {
         if (!available() || recordingDeletionPending(recording)) throw new Error();
-        const current = await load();
-        const result = [...current, { id: randomUUID(), seconds }].sort((a, b) => a.seconds - b.seconds);
-        if (!recording.parentDirectory.exists) recording.parentDirectory.create({ intermediates: true, idempotent: true });
-        await saveRecordingText(markerFile(), JSON.stringify(result));
-        return result;
+        return appendMarker(recording, { id: randomUUID(), seconds });
       });
       setMarkers(updated);
     } catch {

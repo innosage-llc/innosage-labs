@@ -33,6 +33,9 @@ class RecorderMediaProbeModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("RecorderMediaProbe")
+    AsyncFunction("joinRecording") { inputs: List<String>, output: String, video: Boolean, result: expo.modules.kotlin.Promise ->
+      JoinedRecording.render(requireNotNull(appContext.reactContext), inputs, output, video, result)
+    }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
     OnCreate {
       application = appContext.reactContext?.applicationContext as? Application
       application?.registerActivityLifecycleCallbacks(fullscreenAccessibility)

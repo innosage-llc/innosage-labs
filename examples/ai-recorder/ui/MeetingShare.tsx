@@ -32,7 +32,8 @@ export function MeetingShare({ source, close }: { source: Source; close(): void 
   useEffect(() => {
     let current = true;
     setNote('');
-    void loadMeeting(initial.current).then(result => {
+    void loadMeeting(initial.current).then(async result => {
+      await initial.current.web?.handoff(() => {});
       if (!current) return;
       setData(result);
       setChosen(defaultSelection(result));
@@ -74,13 +75,19 @@ export function MeetingShare({ source, close }: { source: Source; close(): void 
     setNote('');
     try { await action(); }
     catch (error) {
+      // A peer may have removed a source while this chooser was open.
+      // Retire stale controls and leave the detail's storage notice visible.
+      if (initial.current.web) {
+        try { await initial.current.web.handoff(() => {}); }
+        catch { onRemove.current(); return; }
+      }
       if (error instanceof PartialSaveError) setNote(error.message);
       else if (!(error instanceof Error && (error.name === 'AbortError' || /cancelled|canceled/i.test(error.message)))) setNote(errorMessage);
     } finally { working.current = false; setBusy(false); }
   }
   function share(items: Asset[], save = false) {
     if (!data || !items.length) return;
-    void run(() => deliver(data.owner, items, save), save
+    void run(() => deliver(data.owner, items, save, initial.current.web), save
       ? 'Could not save all files. Check available space and any copies already saved.'
       : 'Could not share these files. Try fewer attachments or save the files first.');
   }
@@ -90,6 +97,7 @@ export function MeetingShare({ source, close }: { source: Source; close(): void 
     const name = view.kind + '-' + stamp.replace(/[:.]/g, '-') + '.jpg';
     void run(async () => {
       const jpeg = await frame(view, at);
+      await initial.current.web?.handoff(() => {});
       if (!jpeg) throw Error();
       const bytes = Math.floor(jpeg.replace(/=+$/, '').length * 3 / 4);
       const item: Asset = { kind: 'frame', name, label: view.kind + ' · ' + stamp, jpeg, bytes };

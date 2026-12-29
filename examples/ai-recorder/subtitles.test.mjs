@@ -162,3 +162,14 @@ test('scan more than 4096 boxes and skip large index padding without reading it'
   bad.writeUInt32BE(4);
   await assert.rejects(readMovieTimeline(async () => bad, 8), /unsupported/);
 });
+
+test('a follow-up keeps movie padding but clips visible text at both edges of the selected take', () => {
+  const first = recordingSubtitles('[00:02.000 - 00:03.500] Final words.\n[00:03.600 - 00:04.000] Outside.',
+    { offsetMs: 0, durationMs: 5700 }, { startMs: 0, endMs: 2400 });
+  assert.match(first, /00:00:02,000 --> 00:00:02,400\nFinal words\./);
+  assert.match(first, /00:00:02,400 --> 00:00:05,700\n\u200b/);
+  assert(!first.includes('Outside.'));
+  const second = recordingSubtitles('[00:00.000 - 00:00.800] Next.',
+    { offsetMs: 2200, durationMs: 5700 }, { startMs: 2400, endMs: 5700 });
+  assert.match(second, /00:00:02,400 --> 00:00:03,000\nNext\./);
+});

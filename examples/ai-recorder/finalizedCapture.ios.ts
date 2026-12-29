@@ -17,10 +17,39 @@ export function forgetLocalCapture(recordingName: string) {
   if (journal.exists) journal.delete();
 }
 
+export function hasStoppedCapture(name: string) {
+  if (!namePattern.test(name)) return false;
+  const pending = new Directory(Paths.document, 'ExpoAudio');
+  return new File(pending, name).exists && new File(pending, name + journalSuffix).exists;
+}
+
+export async function restoreStoppedCapture(name: string) {
+  if (!hasStoppedCapture(name)) throw new Error('Recording changed.');
+  const pending = new Directory(Paths.document, 'ExpoAudio');
+  await publish(new File(pending, name));
+}
+
+async function publish(source: File) {
+  const native = requireNativeModule<{ pendingRecordingDurationMillis(uri: string): Promise<number | null> }>('RecorderUpload');
+  const pending = new Directory(Paths.document, 'ExpoAudio');
+  const library = new Directory(Paths.document, 'recordings');
+
+  if (!source.exists || !source.size || !((await native.pendingRecordingDurationMillis(source.uri) ?? 0) > 0)) {
+    throw new Error('Recording was not finalized.');
+  }
+  library.create({ idempotent: true });
+  const destination = new File(library, source.name);
+  const journal = new File(pending, source.name + journalSuffix);
+  // Move without overwrite. The destination filename is stable across recovery.
+  if (destination.exists) throw new Error('Recording already exists.');
+  await source.move(destination);
+  try { if (journal.exists) journal.delete(); } catch { /* Recovery can remove a spent marker. */ }
+  return destination.uri;
+}
+
 export function getFinalizedCapture(
   recorder: AudioRecorder, options: Parameters<AudioRecorder['prepareToRecordAsync']>[0],
 ): CapturePersistence {
-  const native = requireNativeModule<{ pendingRecordingDurationMillis(uri: string): Promise<number | null> }>('RecorderUpload');
   const pending = new Directory(Paths.document, 'ExpoAudio');
   const library = new Directory(Paths.document, 'recordings');
 
@@ -33,22 +62,9 @@ export function getFinalizedCapture(
     return source;
   }
 
-  async function publish(source: File) {
-    if (!source.exists || !source.size || !((await native.pendingRecordingDurationMillis(source.uri) ?? 0) > 0)) {
-      throw new Error('Recording was not finalized.');
-    }
-    library.create({ idempotent: true });
-    const destination = new File(library, source.name);
-    const journal = new File(pending, source.name + journalSuffix);
-    // Move without overwrite. The destination filename is stable across recovery.
-    await source.move(destination);
-    try { if (journal.exists) journal.delete(); } catch { /* Recovery can remove a spent marker. */ }
-    return destination.uri;
-  }
-
   return {
-    prepare: () => recorder.prepareToRecordAsync({
-      ...options, directory: 'document', fileName: `Recording-${Date.now()}-${randomUUID()}`,
+    prepare: name => recorder.prepareToRecordAsync({
+      ...options, directory: 'document', fileName: name ?? `Recording-${Date.now()}-${randomUUID()}`,
     }),
     beforeStop: () => {
       const source = sourceFile(recorder.uri);

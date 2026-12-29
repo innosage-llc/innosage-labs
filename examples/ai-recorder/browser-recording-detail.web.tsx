@@ -6,7 +6,7 @@ import { openBrowserRecording } from './browserRecording.web';
 import { downloadSelection, downloadVideos } from './videoDownload.web';
 import { SmallerVideo, VideoPreview, videoSize } from './ui/SmallerVideo.web';
 import { boundAudioMessage, makeVerifiedAudioRecoveryCopy, prepareImportedAudio } from './importedVideoAudio.web';
-import { canTranscribeVideoAudio, canUseSavedAudio, readMeetingEntry, recordingPrefix, unverifiedVideoAudio, type VideoSources } from './meetingLibrary.web';
+import { MissingSessionSource, finishFollowUp, canTranscribeVideoAudio, canUseSavedAudio, readMeetingEntry, recordingPrefix, unverifiedVideoAudio, type VideoSources } from './meetingLibrary.web';
 import { runRecordingSubmit } from './recordingSubmit.web';
 import type { LocalAudioCopy } from './localAudioRecoveryPolicy';
 import { Transcript } from './Transcript';
@@ -15,6 +15,7 @@ import { WebRecordingDetailShell, WebRecordingTabs, WebVideoPreview } from './ui
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import type { RecordingSummary } from './ui/recording-display';
 import { CompactRecordingPlayer, recordingProvenance, type RecordingWorkspace, type WebRecordingPresentation } from './ui/recording-workspace';
+import { useSavedMedia } from './useSavedMedia.web';
 import { useTheme } from './ui/theme';
 
 type WebRecordingShare = RecordingWorkspace['share'];
@@ -34,7 +35,8 @@ export function downloadRecordingBlob(url: string, filename: string) {
 
 type DetailProps = {
   recording: RecordingSummary; disabled: boolean; deleting: boolean; message: string; editCopy?: boolean;
-  onBack: () => void; onCopy: (revision?: string) => Promise<void>; onDelete: () => void;
+  onContinue: () => void;
+  onBack: () => void; onCopy: (file: File, revision?: string) => Promise<void>; onDelete: () => void;
   registerNavigation: WebRecordingPresentation['registerNavigation'];
   onVideoSaved(uri: string): Promise<void>;
   onLibraryRefresh(): Promise<void>;
@@ -63,6 +65,7 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
   const backLabel = 'Back to Library';
   const source = entry?.videos?.camera;
   function pause() { player.current?.pause(); }
+  const savedMedia = useSavedMedia(recording.uri, onBack, pause, setError);
   useEffect(() => () => {
     const controller = audioRepair.current;
     audioRepair.current = undefined;
@@ -79,7 +82,7 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
     void Promise.all([readMeetingEntry(recording.uri, { playback: true }), openBrowserRecording(recording.uri)])
       .then(([saved, local]) => {
         if (!saved.videos?.camera?.size) throw Error();
-        if (current) { setEntry(saved); setFile(local); }
+        if (current) { savedMedia.bind(saved); setEntry(saved); setFile(local); }
       }).catch(() => { if (current) setError('Could not open the saved video.'); });
     return () => { current = false; };
   }, [recording.uri, attempt]);
@@ -94,7 +97,7 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
 
   function download(name: string, blob: Blob) {
     setError('');
-    void downloadSelection(name, [[name, blob]]).catch(() => setError('Download failed. Please try again.'));
+    void downloadSelection(name, [[name, blob]], savedMedia.handoff()).catch(() => setError('Download failed. Please try again.'));
   }
   const verifiedAudio = canUseSavedAudio(entry);
   async function repairAudio(operation: { id?: string; blocked: boolean; copy?: LocalAudioCopy }) {
@@ -118,6 +121,7 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
         const prepared = await prepareImportedAudio(recording.uri, controller.signal);
         const local = await openBrowserRecording(recording.uri);
         controller.signal.throwIfAborted();
+        savedMedia.bind(prepared);
         setEntry(prepared);
         setFile(local);
       });
@@ -150,19 +154,20 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
       share: { label: entry.originalVideoBytes ? 'Download smaller MP4' : 'Download original', icon: 'download', disabled: locked, onPress: () => download(recording.label, source) },
       remove: () => { pause(); onDelete(); }, disabled: locked, message: message || error,
       web: {
-        registerNavigation,
+        registerNavigation, handoff: savedMedia.handoff,
         audioNeedsProof: !verifiedAudio,
         async prepareAudio(signal, resumeBoundAudio) {
           pause();
           const prepared = await prepareImportedAudio(recording.uri, signal, resumeBoundAudio);
           signal.throwIfAborted();
+          savedMedia.bind(prepared);
           setEntry(prepared);
           return openBrowserRecording(recording.uri);
         },
         renderTabs: props => <WebRecordingTabs {...props} />,
         renderDetail: props => <WebRecordingDetailShell {...props}
           videoActions={<>
-            <SmallerVideo source={source} title={recording.label} duration={recording.durationSeconds}
+            <SmallerVideo sourceUri={recording.uri} source={source} title={recording.label} duration={recording.durationSeconds}
               disabled={props.workspaceHeader?.share.disabled} pause={pause} onBusy={setBusy} onSaved={onVideoSaved} />
             {verifiedAudio ? <ActionButton title="Download audio" variant="outlined" icon="download"
               fullWidth={false} disabled={props.workspaceHeader?.share.disabled}
@@ -187,10 +192,13 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
     }} />;
 }
 
-function RecordingDetail({ recording, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, onVideoSaved, registerNavigation }: DetailProps) {
+function RecordingDetail({ recording, onContinue, onLibraryRefresh, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, onVideoSaved, registerNavigation }: DetailProps) {
   const { palette, spacing, typography } = useTheme();
   const [file, setFile] = useState<File>();
   const [fileError, setFileError] = useState('');
+  const [sessions, setSessions] = useState<RecordingWorkspace['sessions']>();
+  const [unfinished, setUnfinished] = useState<string>();
+  const [saving, setSaving] = useState(false);
   const [mediaError, setMediaError] = useState('');
   const [fileAttempt, setFileAttempt] = useState(0);
   const [audioAttempt, setAudioAttempt] = useState(0);
@@ -207,6 +215,8 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
   const [shareError, setShareError] = useState('');
   const original = useRef<Blob | null>(null);
   const audio = useRef<HTMLAudioElement | undefined>(undefined);
+  const [storageNotice, setStorageNotice] = useState('');
+  const saved = useSavedMedia(recording.uri, onBack, () => audio.current?.pause(), setStorageNotice);
   const seekValue = useRef(0);
   const title = recording.label;
   // A browser copy keeps the imported display name and no capture time,
@@ -216,9 +226,23 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
 
   useEffect(() => {
     let current = true;
-    void openBrowserRecording(recording.uri).then(value => {
-      if (current) setFile(value);
-    }, error => {
+    void (async () => {
+      const entry = await readMeetingEntry(recording.uri, { playback: true });
+      const timeline = entry.timeline;
+      if (timeline && timeline.takes[0]?.id !== entry.name) throw new Error('Invalid recording owner.');
+      const files = await Promise.all((timeline?.takes.map(take => recordingPrefix + take.id) ?? [recording.uri])
+        .map(async (uri, index) => {
+          try { return await openBrowserRecording(uri, entry.name); }
+          catch (error) {
+            if (index > 0 && error instanceof MissingSessionSource) return undefined;
+            throw error;
+          }
+        }));
+      if (!current) return;
+      setUnfinished(entry.pending?.take.name);
+      setSessions(timeline && { timeline, files });
+      setFile(files[0]);
+    })().catch(error => {
       if (current) setFileError(error instanceof Error ? error.message : 'Could not open this recording for transcription.');
     });
     return () => { current = false; };
@@ -288,8 +312,10 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
       setMediaError('This browser could not play the audio. Download it to play in another app.');
     };
     setVideo(undefined);
-    void readMeetingEntry(recording.uri, { playback: true }).then(({ content: blob, videos, name }) => {
+    void readMeetingEntry(recording.uri, { playback: true }).then(entry => {
       if (!current) return;
+      saved.bind(entry);
+      const { content: blob, videos, name } = entry;
       if (videos) {
         setVideo({ sources: videos, name, audio: player });
         for (const source of [videos.camera, videos.screen]) {
@@ -317,6 +343,7 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
     return () => {
       current = false;
       verification.abort();
+      saved.bind();
       audio.current = undefined;
       original.current = null;
       player.ondurationchange = player.onloadedmetadata = player.oncanplay = player.ontimeupdate = null;
@@ -358,45 +385,68 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
     if (!player || !downloadUrl || disabled || deleting) return;
     const source = player.src;
     if (!player.paused) player.pause();
-    else void player.play().catch(error => {
-      if (audio.current !== player || source !== player.src || player.error || error?.name === 'AbortError') return;
-      setPlaying(false);
-      setMediaError('Could not play the recording. Try again or download it.');
-    });
+    else void saved.handoff()(() => {
+      if (audio.current !== player || source !== player.src) return;
+      setStorageNotice('');
+      return player.play().catch(error => {
+        if (audio.current !== player || source !== player.src || player.error || error?.name === 'AbortError') return;
+        setPlaying(false);
+        setMediaError('Could not play the recording. Try again or download it.');
+      });
+    }).catch(() => {});
   }
   function filename() {
     const stored = recording.uri.slice(recording.uri.lastIndexOf('/') + 1);
+    if (sessions) return stored.replace(/\.[^.]+$/, original.current?.type === 'audio/mp4' ? '.m4a' : '.webm');
     if (extracted) return audioShareFilename(title.replace(/\.[^.]+$/, '.m4a'));
     return stored.endsWith('.m4a') && /\.m4a$/i.test(title) ? audioShareFilename(title) : stored;
   }
   function download() {
-    if (downloadUrl) downloadRecordingBlob(downloadUrl, filename());
+    if (!downloadUrl) return;
+    void saved.handoff()(() => downloadRecordingBlob(downloadUrl, filename())).catch(() => {});
   }
   function shareOriginal() {
     if (!downloadUrl || pending || !original.current) return;
     setShareError('');
-    const payload = { files: [new window.File([original.current], filename(), { type: original.current.type })] };
-    if (!navigator.share || !navigator.canShare?.(payload)) {
-      download();
-      return;
-    }
-    void navigator.share(payload).catch(error => {
-      if (error?.name !== 'AbortError') setShareError('Could not open sharing. Download the audio instead.');
-    });
+    void saved.withCurrent(({ content }) => {
+      const payload = { files: [new window.File([content], filename(), { type: content.type })] };
+      if (!navigator.share || !navigator.canShare?.(payload)) {
+        downloadRecordingBlob(downloadUrl, filename());
+        return;
+      }
+      return navigator.share(payload).catch(error => {
+        if (error?.name !== 'AbortError') setShareError('Could not open sharing. Download the audio instead.');
+      });
+    }).catch(() => {});
   }
   const share: WebRecordingShare = video ? {
     label: video.sources.screen ? 'Download both' : 'Download video', icon: 'download',
     disabled: pending || downloading, onPress: () => {
       setDownloading(true);
       setShareError('');
-      void downloadVideos(video.name, video.sources)
+      void downloadVideos(video.name, video.sources, undefined, saved.handoff())
         .catch(() => setShareError('Could not download video. Check free space and try again.'))
         .finally(() => setDownloading(false));
     },
   } : shareError
     ? { label: 'Download audio', icon: 'download', disabled: pending || !downloadUrl, onPress: download }
-    : { label: extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
-  const localMessage = message || mediaError || shareError;
+    : { label: sessions ? 'Share recording' : extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
+  async function downloadCombined() {
+    if (downloading || !video?.sources.screen) return;
+    setDownloading(true);
+    setShareError('');
+    try {
+      const authorize = saved.handoff();
+      await authorize(() => {});
+      const { combinedViews } = await import('./joinedRecording.web');
+      const movie = await combinedViews(video.sources);
+      const base = video.name.replace(/\.[^.]+$/, '') + '-combined';
+      await downloadSelection(base, [[base + (movie.type === 'video/mp4' ? '.mp4' : '.webm'), movie]], authorize);
+    } catch {
+      setShareError('Could not combine the views. Retry or download both files.');
+    } finally { setDownloading(false); }
+  }
+  const localMessage = message || mediaError || storageNotice || shareError;
   function remove() {
     audio.current?.pause();
     onDelete();
@@ -412,7 +462,34 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
     setPlaying(false);
     setAudioAttempt(attempt => attempt + 1);
   }
+  async function retrySession(discard: boolean) {
+    if (!unfinished || saving) return;
+    setSaving(true);
+    setStorageNotice('');
+    setShareError('');
+    audio.current?.pause();
+    try {
+      await finishFollowUp(recording.uri, unfinished, discard);
+      await onLibraryRefresh();
+      setFile(undefined);
+      setFileAttempt(value => value + 1);
+      retryAudio();
+    } catch (error) {
+      setStorageNotice(error instanceof MissingSessionSource
+        ? 'The pending session is missing. Discard this attempt to clear its reference and keep the saved sessions.'
+        : 'Could not update this session. Reopen the recording and try again.');
+    } finally { setSaving(false); }
+  }
+  const missing = sessions?.files.some(file => !file);
   const player = <>
+    {missing && <Text accessibilityLiveRegion="polite" style={{ color: palette.onSurface }}>
+      A session source is missing. You can play and share the combined recording and work with saved sessions. Continuing requires every source.
+    </Text>}
+    {unfinished && <View>
+      <Text style={{ color: palette.onSurface }}>A follow-up is waiting to be saved.</Text>
+      <ActionButton title="Retry saving session" disabled={saving} onPress={() => { void retrySession(false); }} />
+      <ActionButton title="Discard this attempt" disabled={saving} variant="text" onPress={() => { void retrySession(true); }} />
+    </View>}
     {video && <WebVideoPreview sources={video.sources} audio={video.audio} />}
     <CompactRecordingPlayer title={title} playing={playing} duration={duration}
       disabled={pending || !downloadUrl || !!mediaError} onToggle={toggle}
@@ -424,15 +501,22 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
   if (file) {
     return <Transcript recording={file} recordingTitle={title} recordingSummary={recording} editCopy={editCopy}
       audioSubmissionBlocked={blockAudioSubmission} onCopyRecording={blockAudioSubmission ? undefined : onCopy} onClose={close} backLabel="Back to Library" workspace={{
+        sessions, continueRecording: !missing && !unfinished && !!duration
+          ? () => { void saved.handoff()(onContinue).catch(() => {}); } : undefined,
+        markerPlayer: { position, currentPosition: () => audio.current?.currentTime ?? 0,
+          available: () => !!audio.current && mediaReady && !mediaError },
         player: <>{player}{mediaError ? <View style={{ marginHorizontal: spacing.xl }}>
           <ActionButton title="Retry playback" fullWidth={false} variant="text" onPress={retryAudio} />
         </View> : null}</>,
         duration: seekDuration, seekTo: seekDuration === undefined ? undefined : seekTo, pause: () => audio.current?.pause(),
         share,
-        remove, disabled: pending, message: localMessage || audioNotice,
-        web: { registerNavigation, renderTabs: props => <WebRecordingTabs {...props} />,
-          renderDetail: props => <WebRecordingDetailShell {...props} videoActions={video &&
-            <SmallerVideo source={video.sources.camera} title={title} duration={recording.durationSeconds}
+        remove, disabled: pending || saving, message: localMessage || audioNotice,
+        web: { registerNavigation, handoff: saved.handoff, renderTabs: props => <WebRecordingTabs {...props} />,
+          renderDetail: props => <WebRecordingDetailShell {...props} videoActions={sessions && video?.sources.screen ?
+            <ActionButton title={downloading ? 'Preparing video…' : 'Download combined video'} variant="outlined"
+              fullWidth={false} disabled={downloading || props.workspaceHeader?.share.disabled}
+              onPress={() => { void downloadCombined(); }} /> : video && !sessions &&
+            <SmallerVideo sourceUri={recording.uri} source={video.sources.camera} title={title} duration={recording.durationSeconds}
               cameraOnly={!!video.sources.screen} disabled={props.workspaceHeader?.share.disabled}
               pause={() => audio.current?.pause()} onBusy={setConverting} onSaved={onVideoSaved} />} />,
         },

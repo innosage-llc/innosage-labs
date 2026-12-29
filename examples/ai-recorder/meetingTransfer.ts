@@ -59,7 +59,7 @@ export async function clearMeetingShares(owner?: string) {
   }
 }
 
-export async function deliver(owner: string, assets: Asset[], save: boolean) {
+export async function deliver(owner: string, assets: Asset[], save: boolean, _web?: Source['web']) {
   let folder: string | null = null;
   if (save && Platform.OS === 'android') folder = (await Directory.pickDirectoryAsync()).uri;
   await clearMeetingShares();

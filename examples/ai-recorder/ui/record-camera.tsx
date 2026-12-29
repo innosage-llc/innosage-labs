@@ -11,6 +11,7 @@ export type CameraHome = {
 export type RecordCamera = {
   busy: boolean;
   home: CameraHome;
+  open: (id?: string) => Promise<boolean>;
   audioSaved: () => void;
   clear: () => void;
 };
