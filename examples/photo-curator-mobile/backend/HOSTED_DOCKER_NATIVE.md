@@ -211,6 +211,67 @@ cannot extend a kernel lease. Wrong namespace or stale refresh cannot start
 a new provider request. Retain the prior operating receipts and run a fresh
 guard/policy on each restart; stop controller before recreating its target.
 
+## Scheduler-independent operator renewal
+
+`scripts.provider_renewal.renew_once` is the one-renewal coordinator; it
+does not discover Docker containers, start a daemon or acquire network
+privileges. Its transport is independently qualified for exactly one app
+cohort/slot. Record the immutable plan hash, original prepare hash and
+namespace, full relay/controller/writer container IDs **and start
+generations**, and the exact owned input volume. Check actual image/config,
+network mode, capability bounds, private mounts and ownership before
+accepting the binding. A caller-controlled path, volume, remote address,
+project, or arbitrary Docker command is not a supported transport.
+
+A production adapter must recheck these live identities before publication
+and after receipt, compare the actual accepted prepare and complete nft
+table, and independently read only the exact control inbox, controller
+receipt and public-address target. It must not read tenant state or
+credentials. A previous recorded receipt is insufficient without a matching
+current kernel element and target. Even an empty current table cannot justify
+overwriting an in-flight/unknown input: require an empty fresh bootstrap, the
+current exact acknowledged hold, or a verified fully expired previous lease.
+A renewed active address requires a fresh observation, not a re-dated one.
+
+The separately verified writer mounts only that exact control-input volume
+as writable `/inbox`; use a non-networked, read-only-rootfs, capless,
+no-new-privileges process with no Docker socket or other mounts. The fixed
+`writer_source()` reads only bounded input bytes and a canonical prepare
+fingerprint, checks the two-second deadline, locks the owner-private inbox,
+compares the previous input hash and prepare, fsyncs a same-volume temporary
+file, then atomically replaces only `refresh.json` and fsyncs the directory.
+Never allow another producer to bypass that lock; stop the old writer before
+re-prepare or changing the inbox. Writer interruption before replace leaves
+the earlier input intact; if replace may have happened, the coordinator
+checks only the exact receipt and **never retries the transfer**. A short
+bounded readback confirmation window does not extend the controller's
+existing apply deadline, kernel timeout or DNS expiry. An unconfirmed state
+requires explicit fresh inspection, not a claim that the provider has been
+immediately disconnected. Clock/identity drift or insufficient TTL holds.
+
+For restart, first hold this one slot, stop its old operator writer and
+controller, preserve the earlier receipt, and retire the old input/receipt/
+target under the approved scoped operator procedure; never replay retained
+bytes. Re-observe fresh relay guard challenge and actual namespace and start
+generations. The new controller installs/readbacks the exact empty policy
+before independently releasing the correct guard. A same-container-ID restart
+is a different generation. Only after new, empty, verified startup binding
+may a fresh observation be generated. Do not change any other app namespace,
+volume, service, or host resolver. A stopped coordinator cannot prolong the
+kernel lease. Schedule the next fresh observation no later than renewBy, hold
+and alert if needed, and verify actual restart and lost-request behavior on
+the intended host before funding.
+
+This module is an adapter-independent protocol, not an installed service or
+a grant to invoke Docker on arbitrary real projects. The opt-in controlled
+Docker fixture implements its independent binding/transfer/confirmation
+transport with a dedicated input-only writer and actual controller. It
+exercises valid renewal, loss of acknowledgement, interruption before
+replace, independent expiry, and same-ID old-generation refusal followed by
+fresh prepare. A real canonical Compose project still needs a bound
+operator adapter, exact image/volume/namespace readback, local private
+deployment/restart qualification and separate activation authorization.
+
 ## Model-free qualification and release boundaries
 
 scripts/verify_docker_native.py is an explicit opt-in disposable local
@@ -227,6 +288,18 @@ loopback connector qualification additionally requires actual host-only
 publication and source observation, unchanged original data/no live provider.
 Never run these tools without approved local fixture scope; stop if existing
 resource scope overlaps. Neither fixture is a real deployed service.
+
+`scripts/verify_private_pairing.py --allow-disposable-fixture --runtime-image
+sha256:<reviewed-local-runtime-id>` additionally starts the actual shipping
+gateway and all three claim-enabled worker CLIs with synthetic secrets in
+owned per-worker internal bridges and distinct named volumes. It checks no
+default route or published port, all three one-time claims, per-tenant job
+metadata denial, TLS identity and persistence across a worker/gateway restart,
+and exact pre/post Docker inventory. No media upload, provider request,
+relay, public path or live tester account is used. It is an explicit opt-in
+fixture, **not** a replacement for the complete canonical guarded deployment
+and namespace tests. Refuse overlapping real app subnets; never alter a live
+environment to run the fixture.
 
 All later paid and TestFlight evidence retains original network-control
 mode, exact app/controller images, canonical plan and independently observed

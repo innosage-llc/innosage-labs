@@ -70,6 +70,62 @@ No endpoint may be shared with existing products merely because it is hosted
 on the same approved infrastructure. Independent restricted container and
 network-level negative probes are required on the actual deployment.
 
+## Proposed shared-VPS ingress profile (separate approval)
+
+The existing transcription ingress provides a useful public-address precedent:
+one DNS-only VPS A record and original service aliases, shared VPS Caddy TLS,
+then a scoped private transport to Mac Studio. It does not authorize a Photo
+Curator route or resolve the separate outbound OpenAI DNS boundary. Reuse the
+stable public origin and existing :8443 HTTPS owner without moving the
+unrelated :443 owner, subject to a fresh infrastructure preflight.
+
+Candidate, not configured: `https://photo-curator-staging.innosage.co:8443`.
+After explicit origin/ingress approval, revise together the iOS reviewed
+origin, invite parser, release/verification origin checks, exact backend
+authority/Host validation, Caddy fragment and per-cohort proof. Pin that exact
+HTTPS origin including port, keep normal public TLS verification and refuse
+redirects; do not accept both 443 and 8443, alternate hostnames or arbitrary
+ports. Preserve original Host as the exact approved authority. The current
+code still accepts only the earlier default-443 origin; do not publish a
+mismatching build.
+
+- Verify public authoritative records and VPS identity. Proposed *new exact*
+  DNS-only CNAME `photo-curator-staging.innosage.co` → `vps-01.innosage.co`,
+  TTL 300, no wildcard or prior-record changes. A wildcard answer alone is
+  not evidence that the app exists.
+- Preflight existing :8443 TLS/ACME listener, loaded Caddy site inventory,
+  untouched 443 owner, origin IP and private reachability. Introduce only
+  the exact approved :8443 site with its public certificate and one dedicated
+  private authenticated upstream to the Mac Studio qualified app loopback.
+  Select the free app-specific private forward/port and exact identity from
+  actual operator readback; never expose the Mac LAN or borrow an existing
+  transcription/Recorder upstream. Do not start another Caddy or change
+  common proxy defaults. No payload, access-log, analytics or cache for
+  credential/media endpoints.
+- The Mac Studio Docker connector remains bound only to approved loopback;
+  initially the synthetic cohort port 18743, later testers port 18744 only
+  after complete exclusive switch and fresh worker/pin/namespace proof.
+  Private transported connections must terminate at that loopback, not a
+  generic host subnet. If Mac Studio/offline forwarding fails, return
+  service-unavailable, with no VPS-side buffering or alternate provider.
+- Verify protected data storage: all role-specific mounts owner-only, distinct
+  vault/worker TLS identities and CSPRNG bootstrap/invite values, dedicated
+  encrypted-at-rest Docker data storage. The credential vault encrypts keys
+  with its distinct per-worker vault key; the local job/media SQLite store
+  requires underlying at-rest encryption and privacy controls (do not claim
+  database-level encryption). Check actual active Docker disk location and
+  protection separately. Client stores only the opaque device bearer in
+  Keychain; default trial or supplied BYOK stays in the correct worker vault,
+  never gateway/proxy logs. No provider key or tester invite is created until
+  the separate exact cohort/funding approval.
+- Independently verify the private canonical backend, unattended app-only
+  renewal/restart behavior and bounded expiry before new ingress. Then prove
+  exact DNS/TLS, invite-only access, wrong-path and tenant denial, no public
+  alternate cohort or fallback, no logging/retention surprises and existing
+  route continuity. Endpoint activation is not TestFlight or paid-trial
+  approval. Rollback cuts the dedicated app site/forward/alias as authorized,
+  preserving state and other services.
+
 ## Proposed trial budget, not spend authorization
 
 Verified public Standard price documentation (2026-12-28):
