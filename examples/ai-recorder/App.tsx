@@ -874,7 +874,7 @@ function RecorderScreen() {
         backLabel="Back to Library"
         onClose={closeRecording}
         onDeletionPending={refreshDetail}
-        onCopyRecording={text => copyForTranscript(detailFile, text)}
+        onCopyRecording={copyForTranscript}
         workspace={{
           continueRecording: detailRecording.durationSeconds ? () => chooseContinuation(detailRecording, detailFile.name) : undefined,
           sessions: timeline && { timeline, files: timeline.takes.map((_, i) => transcriptFile(timeline, i)) },

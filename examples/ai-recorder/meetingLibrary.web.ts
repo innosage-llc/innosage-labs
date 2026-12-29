@@ -422,16 +422,25 @@ export async function saveVideoItem(label: string, camera: Blob, durationMillis:
   return recordingPrefix + name;
 }
 
-export async function copyMeetingForTranscription(uri: string, plainRevision?: string) {
+export async function copyMeetingForTranscription(uri: string, plainRevision?: string, ownerUri = uri) {
   const source = await readMeetingEntry(uri);
+  const owner = ownerUri === uri ? source : await readMeetingEntry(ownerUri);
+  const take = owner.timeline?.takes.find(item => item.id === source.name);
+  if (owner.parent || (owner.timeline && owner.timeline.takes[0]?.id !== owner.name)
+    || (source !== owner && (source.parent !== owner.name || !take))) {
+    throw new Error('This session does not belong to the recording.');
+  }
   if (!canUseSavedAudio(source)) throw new Error(unverifiedVideoAudio);
   const name = 'Recording-' + Date.now() + '-' + crypto.randomUUID() + source.name.slice(source.name.lastIndexOf('.'));
   await transaction('files', 'readwrite', files => {
-    const added = files.add({
-      ...source, videos: undefined, name, recordedAt: source.recordedAt ?? null,
-      durationMillis: source.audioDurationMillis ?? source.durationMillis,
+    // Copy the selected original audio only. IndexedDB clones this immutable
+    // Blob under the new key. A render, job or continuation belongs to its owner.
+    const copy: AudioEntry = {
+      name, content: source.content, recordedAt: source.recordedAt ?? null,
+      durationMillis: source.audioDurationMillis ?? take?.durationMs ?? source.durationMillis,
       label: source.label || new Date(Number(source.name.split('-')[1])).toLocaleString(),
-    }, name);
+    };
+    const added = files.add(copy, name);
     if (plainRevision !== undefined) {
       const revision = name + '.revision.txt';
       files.add({ name: revision, content: plainRevision }, revision);

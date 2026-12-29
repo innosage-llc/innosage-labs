@@ -461,9 +461,9 @@ function RecorderWebScreen() {
     showRecording(uri);
   }
 
-  async function copyRecordingForTranscript(sourceUri: string, plainRevision?: string) {
+  async function copyRecordingForTranscript(ownerUri: string, sourceUri: string, plainRevision?: string) {
     const requestId = ++selectionRequest.current;
-    const newUri = await copyMeetingForTranscription(sourceUri, plainRevision);
+    const newUri = await copyMeetingForTranscription(sourceUri, plainRevision, ownerUri);
     await refresh();
     if (requestId !== selectionRequest.current) return;
     setSelectedUri(newUri);
@@ -786,7 +786,7 @@ function RecorderWebScreen() {
             disabled={phase !== 'idle' || importing} deleting={deleting} message={detailError} editCopy={editDetailCopy}
             onContinue={() => continueRecording(selectedRecording)}
             onBack={closePlayback} onVideoSaved={openSmallerVideo} onLibraryRefresh={refresh} registerNavigation={registerDetailNavigation}
-            onCopy={revision => copyRecordingForTranscript(selectedRecording.uri, revision)}
+            onCopy={(file, revision) => copyRecordingForTranscript(selectedRecording.uri, file.uri, revision)}
             onDelete={() => { void handleDeleteRecording(selectedRecording); }} /> : undefined}
         />
       )}

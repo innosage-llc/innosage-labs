@@ -10,11 +10,14 @@ class RecordingDirectory {
   list() { return Array.from(this.entries.keys(), name => new File(this, name)); }
 }
 
-export async function openRecordingFile(uri: string) {
+export async function openRecordingFile(uri: string, owner?: string) {
   const name = fileNameFromURI(uri);
   const rows = new Map((await readRecordingRows(name)).map(row => [row.name, row]));
   const entry = effectiveRecording(rows, name);
   if (!entry) throw new Error('The recording is no longer in Library.');
+  if (owner && (entry.name === owner ? entry.parent !== undefined : entry.parent !== owner)) {
+    throw new Error('This session does not belong to the recording.');
+  }
   const entries = new Map([...rows].filter(([key]) => key !== importedAudioKey(name)
     && (key === name || key.startsWith(name + '.'))));
   const localAudio = canUseSavedAudio(entry) ? entry.content : new Blob([], { type: entry.content.type });

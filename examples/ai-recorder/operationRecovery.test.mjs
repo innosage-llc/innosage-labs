@@ -531,7 +531,8 @@ test('public mobile opens saved results offline and offers a fresh local copy fo
   for (const allowed of [false, true]) {
     const copies = [];
     const dependencies = {
-      onCopyRecording: allowed ? async revision => { copies.push(revision); } : undefined,
+      recording: { name: 'selected-take.m4a' },
+      onCopyRecording: allowed ? async (source, revision) => { copies.push([source.name, revision]); } : undefined,
       copying: { current: false }, exportPending: { current: false }, workspace: undefined,
       busy: false, summaryLocked: false, dirty: false, editingReader: false, showOriginal: false, showSummaryTools: false,
       setPreparingCopy() {}, setMessage() {},
@@ -539,7 +540,7 @@ test('public mobile opens saved results offline and offers a fresh local copy fo
     const openCopy = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(prepare) + ')')(...Object.values(dependencies));
     // No job/submit dependencies are available to the earlier-service action.
     await openCopy();
-    assert.deepEqual(copies, allowed ? [undefined] : []);
+    assert.deepEqual(copies, allowed ? [['selected-take.m4a', undefined]] : []);
     assert.equal(dependencies.copying.current, false);
   }
 });

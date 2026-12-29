@@ -83,7 +83,7 @@ type TranscriptProps = {
   recording: File;
   recordingTitle: string;
   audioSubmissionBlocked?: boolean;
-  onCopyRecording?: (plainRevision?: string) => Promise<void>;
+  onCopyRecording?: (source: File, plainRevision?: string) => Promise<void>;
   editCopy?: boolean;
   recordingSummary?: RecordingSummary;
   backLabel?: string;
@@ -105,7 +105,6 @@ export function Transcript({ initialDocument, ...props }: TranscriptProps) {
   // A new component instance cannot inherit an old operation or an unsaved editor.
   return <RecordingTranscript {...props} key={recording.uri} recording={recording}
     audioSubmissionBlocked={video ? !!video.unavailable : props.audioSubmissionBlocked}
-    onCopyRecording={selected === 0 ? props.onCopyRecording : undefined}
     workspace={{ ...props.workspace, sessions: { ...sessions, selected, select },
       native: video && native ? { ...native, video } : native }} />;
 }
@@ -134,6 +133,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   const sessions = workspace?.sessions;
   const ranges = sessions ? boundaries(sessions.timeline) : [];
   const range = ranges[sessions?.selected ?? 0];
+  const copyScope = range ? 'session ' + ((sessions?.selected ?? 0) + 1) : undefined;
   const nativeDetail = workspace?.native;
   const videoDetail = nativeDetail?.video;
   const [pane, setPane] = useState<RecordingPane>('transcript');
@@ -949,7 +949,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     setPreparingCopy(true);
     setMessage('');
     try {
-      await onCopyRecording(plainRevision);
+      await onCopyRecording(recording, plainRevision);
     } catch {
       setMessage('Could not prepare the recording. Check available storage and try again.');
     } finally {
@@ -1139,14 +1139,16 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     } else if (canGenerateSubtitleTiming) {
       readerControls.more.push({ label: 'Generate subtitle timing', disabled: subtitleActionsDisabled,
         onPress: () => confirmRecorderAction('Generate subtitle timing',
-          'This adds a copy to Library and keeps the original recording and transcript. ' + (publicStore
+          (copyScope ? 'This adds only the audio from ' + copyScope + ' to Library. ' :
+            'This adds a copy to Library and keeps the original recording and transcript. ') + (publicStore
             ? 'Transcribe the copy with InnoSage to generate subtitle timing.'
             : 'Choose InnoSage in Settings under Transcription service before transcribing the copy.'),
           'Make copy', () => { void prepareCopy(); }) });
     }
     if (readerOpen && onCopyRecording && !canGenerateSubtitleTiming && !publicStore) {
-      readerControls.more.push({ label: 'Transcribe again', disabled: busy || summaryLocked || preparingCopy,
-        onPress: () => confirmRetranscription(() => { void prepareCopy(); }) });
+      readerControls.more.push({ label: copyScope ? 'Transcribe ' + copyScope + ' again' : 'Transcribe again',
+        disabled: busy || summaryLocked || preparingCopy,
+        onPress: () => confirmRetranscription(() => { void prepareCopy(); }, false, copyScope) });
     }
   }
   const workspaceVisible = !!workspace && !editingReader && !showOriginal && !showSummaryTools && !showInfo;
@@ -1337,7 +1339,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
           (!operation || operationEnded || job?.state === 'RESERVED' || earlierServiceJob || isOpenAI) ? (
           videoDetail?.unavailable ? <RecordingEmptyState kind="transcript" mobile video unavailable={videoDetail.unavailable} /> : null
         ) : earlierServiceJob ? (
-          onCopyRecording ? <RetranscribeAction earlierService disabled={busy || preparingCopy} onPress={() => prepareCopy()} /> : null
+          onCopyRecording ? <RetranscribeAction earlierService scope={copyScope} disabled={busy || preparingCopy} onPress={() => prepareCopy()} /> : null
         ) : isOpenAI ? (
           emptyWorkspace ? <RecordingEmptyState kind="transcript" mobile={!!nativeDetail} video={!!videoDetail}
             onAction={nativeDetail && openAIConfigured ? confirmOpenAITranscription : undefined}>

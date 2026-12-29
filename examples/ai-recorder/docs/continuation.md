@@ -2,7 +2,7 @@
 
 Open an audio recording or camera take in Library. Choose **More → Continue recording**. Check the title, original mode and elapsed time before you start. The camera still requires its own controls. Use Stop to return to the item or discard this attempt. On Android use Back during a camera take to reach Discard. On iOS use the camera close button.
 
-The original remains the owner. Each dated interval seeks on the full recording clock and opens that session’s transcript, revisions and jobs. Transcribe an untranscribed interval explicitly. A summary for an earlier interval excludes newer sessions. Markers use the combined clock. Exported subtitles for the selected session use the same clock. Share audio or video from the detail page for the full recording. A screen and camera download contains two synchronized views, each covering every session.
+The original remains the owner. Each dated interval seeks on the full recording clock and opens that session’s transcript, revisions and jobs. Transcribe an untranscribed interval explicitly. For a completed transcript, **Transcribe session N again** creates a separate audio-only item from that session. Review the new item before sending. Its edits and markers belong to that copy. A summary for an earlier interval excludes newer sessions. Markers use the combined clock. Exported subtitles for the selected session use the same clock. Share audio or video from the detail page for the full recording. A screen and camera download contains two synchronized views, each covering every session.
 
 ## Storage and recovery
 
@@ -17,8 +17,11 @@ Run `npm run typecheck` and `npm test`. Export the browser app with `npm run exp
 
 ```sh
 node scripts/verify-continuation.mjs http://127.0.0.1:8080 /tmp/recorder-continuation-evidence
+node scripts/verify-continuation-isolation.mjs http://127.0.0.1:8080 /tmp/recorder-isolation-evidence
 ```
 
 The browser journey uses fake inputs, intercepts service requests locally, checks cancellation and discarded takes, forces a quota failure at publication, reloads, retries and saves another session. It checks original identity, media duration, seeking, markers, retained edits, explicit upload scope and subtitle timing. The mobile viewport uses Chromium. Repeat on a supported phone to assess permissions, backgrounding and hardware codecs.
+
+The isolation check also needs FFmpeg. It seeds two distinct tones on different days. It checks each session’s copy, a saved edit, a marker, a failed save and retry, playback after deleting either item, and simultaneous marker writes in two tabs. It decodes both sides of a downloaded mix of 44.1 kHz mono and 48 kHz stereo in both orders and checks marker times after reload.
 
 On a disposable native test device, save one synthetic item of each kind. Add a marker, stop two follow-ups with a relaunch between them, and pause and resume the camera in each. Force quit during the second combined export. Check that the previous sessions still open. Retry once, reopen, seek on both sides of each boundary, check the original marker and add another. Play the exported file independently. Deny microphone permission on another attempt and cancel. Confirm unchanged media and documents, then make a normal recording and confirm it has its own row.

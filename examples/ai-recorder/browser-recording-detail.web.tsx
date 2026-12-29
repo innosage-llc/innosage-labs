@@ -35,7 +35,7 @@ export function downloadRecordingBlob(url: string, filename: string) {
 type DetailProps = {
   recording: RecordingSummary; disabled: boolean; deleting: boolean; message: string; editCopy?: boolean;
   onContinue: () => void;
-  onBack: () => void; onCopy: (revision?: string) => Promise<void>; onDelete: () => void;
+  onBack: () => void; onCopy: (file: File, revision?: string) => Promise<void>; onDelete: () => void;
   registerNavigation: WebRecordingPresentation['registerNavigation'];
   onVideoSaved(uri: string): Promise<void>;
   onLibraryRefresh(): Promise<void>;
@@ -223,8 +223,9 @@ function RecordingDetail({ recording, onContinue, onLibraryRefresh, disabled, de
     void (async () => {
       const entry = await readMeetingEntry(recording.uri, { playback: true });
       const timeline = entry.timeline;
+      if (timeline && timeline.takes[0]?.id !== entry.name) throw new Error('Invalid recording owner.');
       const files = await Promise.all((timeline?.takes.map(take => recordingPrefix + take.id) ?? [recording.uri])
-        .map(uri => openBrowserRecording(uri)));
+        .map(uri => openBrowserRecording(uri, entry.name)));
       if (!current) return;
       setUnfinished(entry.pending?.take.name);
       setSessions(timeline && { timeline, files });

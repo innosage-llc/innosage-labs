@@ -7,7 +7,7 @@ type Source = { content: Blob; videos?: VideoSources };
 // camera pause can have uninterrupted sound and a sparse run of black frames.
 export async function joinRecording(takes: Source[]) {
   const { Input, BlobSource, ALL_FORMATS, StreamTarget, Output, Mp4OutputFormat, WebMOutputFormat,
-    AudioSampleSink, AudioSampleSource, CanvasSink, CanvasSource, Quality, canEncodeAudio, canEncodeVideo } =
+    AudioSample, AudioSampleSink, AudioSampleSource, CanvasSink, CanvasSource, Quality, canEncodeAudio, canEncodeVideo } =
     await import('mediabunny');
   const input = (blob: Blob) => new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   const clocks = await Promise.all(takes.map(async take => {
@@ -56,14 +56,55 @@ export async function joinRecording(takes: Source[]) {
           const track = await sound.getPrimaryAudioTrack();
           if (!track) throw new Error('Missing audio.');
           const first = await track.getFirstTimestamp();
+          // The encoder requires constant input parameters even when its
+          // output transform specifies a format. A later microphone or an
+          // imported first session can have a different channel count or rate.
+          const sampleRate = await track.getSampleRate();
+          const channels = await track.getNumberOfChannels();
+          const limit = Math.round(span * sampleRate);
+          const blockSize = 2 * sampleRate;
+          let start = 0;
+          let buffer: AudioBuffer | undefined;
+          async function flush() {
+            if (!buffer) return;
+            const frames = Math.round(buffer.length * 48000 / sampleRate);
+            const renderer = new OfflineAudioContext(2, frames, 48000);
+            const source = renderer.createBufferSource();
+            source.buffer = buffer;
+            source.connect(renderer.destination);
+            source.start();
+            const normalized = await renderer.startRendering();
+            const samples = AudioSample.fromAudioBuffer(normalized, cursor + start / sampleRate);
+            try { for (const converted of samples) await audio.add(converted); }
+            finally { for (const converted of samples) converted.close(); }
+            buffer = undefined;
+          }
           for await (const sample of new AudioSampleSink(track).samples()) {
             try {
-              const relative = sample.timestamp - first;
+              const relative = Math.max(0, sample.timestamp - first);
               if (relative >= span) break;
-              sample.setTimestamp(cursor + Math.max(0, relative));
-              await audio.add(sample);
+              if (sampleRate === 48000 && channels === 2) {
+                sample.setTimestamp(cursor + relative);
+                await audio.add(sample);
+                continue;
+              }
+              // Bound memory and preserve the media clock, including gaps.
+              const at = Math.round(relative * sampleRate);
+              for (let offset = 0; offset < sample.numberOfFrames && at + offset < limit;) {
+                const block = Math.floor((at + offset) / blockSize) * blockSize;
+                if (block !== start) { await flush(); start = block; }
+                buffer ??= new AudioBuffer({ sampleRate, numberOfChannels: channels, length: Math.min(blockSize, limit - start) });
+                const pos = at + offset - start;
+                const count = Math.min(buffer.length - pos, sample.numberOfFrames - offset);
+                for (let ch = 0; ch < channels; ch++) {
+                  sample.copyTo(buffer.getChannelData(ch).subarray(pos, pos + count),
+                    { format: 'f32-planar', planeIndex: ch, frameOffset: offset, frameCount: count });
+                }
+                offset += count;
+              }
             } finally { sample.close(); }
           }
+          await flush();
         }
         async function writeVideo() {
           if (!image || !video) return;
