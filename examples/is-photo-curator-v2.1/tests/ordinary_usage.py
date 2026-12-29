@@ -67,8 +67,40 @@ def usage_cases():
         local=summary(photos=0))
 
 
+def efficiency_cases():
+    """A synthetic album with 207 submissions, a rejected batch and separate shared work."""
+    import review_usage
+    state = dict(run='test', status='ready', remaining={}, submitted=206,
+                 verification=dict(run='test', result='passed', pending_count=0),
+                 timing=dict(active='ready', totals={'videos/general': 750, 'videos/video': 1027.5,
+                                                      'preview/general': 1000, 'photos/inspect': 450}))
+    review_usage.begin(state)
+    videos = [dict(id=k, analysis=dict(duration=8, frames=[0, 1, 2, 3])) for k in range(165)]
+    videos[0]['analysis']['duration'] = 38
+    review_usage.scope(state, {}, dict(photos=range(240), video=list(range(165))), videos)
+    record = state['usage_record']
+    stages = ['photos'] * 15 + ['live_review'] * 20 + ['finish'] * 5 + ['video'] * 166 + ['events']
+    local, measured = [], []
+    for index, stage in enumerate(stages):
+        meta = dict(stage=stage, retry=index == 41, elapsed_ms=15000 * (index + 1))
+        local.append(dict(version='pc-payload-v1', text=500, vision=6500, images=3, output=250, **meta))
+        measured.append(dict(source='codex_host', key=str(index), method='unknown', incomplete=False,
+                             counts=[10000 + index * 100, 5000 + index * 50, 500, 250], **meta))
+
+    def result(attempts, unmetered):
+        return review_usage.summary(dict(state, usage_record=dict(record, attempts=attempts,
+                                    unmetered=unmetered, external=bool(unmetered))), {})
+
+    full = result(measured, [])
+    # The host may omit details for a subset. Never treat absence as a miss.
+    measured[0]['counts'][1] = None
+    measured[1]['counts'][3] = None
+    return dict(measured=full, estimated=result([], local), partial=result(measured[:100], local[100:]))
+
+
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skill/is-photo-curator/scripts'))
     from usage_demo import without_codex
     with without_codex():
-        print(json.dumps(usage_cases() if '--cases' in sys.argv else mixed()))
+        print(json.dumps(efficiency_cases() if '--efficiency' in sys.argv else
+                         usage_cases() if '--cases' in sys.argv else mixed()))

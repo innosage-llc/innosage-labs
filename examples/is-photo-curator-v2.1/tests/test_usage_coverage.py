@@ -122,7 +122,9 @@ class UsageCoverage(unittest.TestCase):
         usage = demo.usage(self.url)
         self.assertEqual((usage['status'], usage['calls'], usage['raw']), ('measured', 2, 4864))
         self.assertIsNotNone(usage['value'])
-        self.assertIsNotNone(usage['usd'])
+        self.assertIsNone(usage['usd'])
+        self.assertEqual(usage['efficiency']['photo']['measured']['raw_per_unit'], 2432)
+        self.assertEqual(usage['efficiency']['stages']['events']['measured']['raw'], 2432)
 
     def first_check_page(self):
         import hero_sample

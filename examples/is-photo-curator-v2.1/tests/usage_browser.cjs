@@ -22,14 +22,13 @@ async function check() {
       assert.match(text, /模拟数据/);
       assert.ok(text.includes(usage.raw.toLocaleString('en-US')));
       const value = usage.value.toLocaleString('en-US');
-      assert.ok((await page.locator('.wb-efficiency').innerText()).includes(value));
+      assert.match(await page.locator('.wb-efficiency').innerText(), /每张照片 .* Token.*输入缓存/);
       assert.equal(text.includes(value), false);
+      await page.click('.pc-method > summary');
+      assert.ok((await page.locator('.pc-method').innerText()).includes(value));
+      assert.doesNotMatch(text, /USD|\$/);
       if (usage.method === 'api_key') {
         assert.match(text, /API 密钥/);
-        if (usage.usd === null) {
-          assert.match(text, /暂无 API 费用估算/);
-          assert.doesNotMatch(text, /USD|\$/);
-        } else assert.ok(text.includes('$' + usage.usd + ' USD'));
       } else {
         assert.match(text, /ChatGPT/);
         assert.doesNotMatch(text, /USD|\$|额度/);

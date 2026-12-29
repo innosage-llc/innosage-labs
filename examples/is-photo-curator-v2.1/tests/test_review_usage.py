@@ -84,14 +84,14 @@ class UsageTest(unittest.TestCase):
         self.assertNotIn(loopback._DUMMY, json.dumps(self.record))
         return usage.summary(self.state, {})
 
-    def test_api_estimate_and_incremental_retries(self):
+    def test_api_totals_and_incremental_retries(self):
         first = self.direct(1)
         second = self.direct(2)
         self.assertEqual(first['calls'], 1)
         self.assertEqual([second[k] for k in ('input', 'cached', 'output', 'reasoning', 'raw')],
                          [10000, 8000, 500, 200, 10500])
         self.assertEqual([second[k] for k in ('weighted', 'value', 'unit', 'usd', 'price_date')],
-                         [4900, 24500, 'photos', .00053, '2026-12-26'])
+                         [4900, 24500, 'photos', None, None])
 
     def test_codex_missing_effective_model_never_infers_tariff(self):
         result = self.send('apiKey', paid=True)
@@ -123,7 +123,7 @@ class UsageTest(unittest.TestCase):
             self.assertIsNone(public['usd'])
             self.assertNotIn(demo.PRIVATE, json.dumps(public))
         attempt['counts'] = [272000, 0, 0, 0]
-        self.assertEqual(usage.summary(self.state, {})['usd'], .0272)
+        self.assertIsNone(usage.summary(self.state, {})['usd'])
 
     def test_direct_requires_explicit_authorization_and_successful_response(self):
         with mock.patch.object(client, 'HTTPSConnection') as connect, \
@@ -258,6 +258,8 @@ with demo.album() as (launch, runtime, url):
     demo.offline(launch, runtime, 'chatgpt', retry=True, switch=True)
     result = demo.usage(url)
     assert (result['calls'], result['raw'], result['method'], result['usd']) == (3, 15750, 'mixed', None)
+    assert result['efficiency']['retry_count'] == 1
+    assert result['efficiency']['retries']['measured']['input'] == 5000
     assert demo.usage(url) == result
 """], cwd=Path(demo.__file__).parent, capture_output=True, timeout=180)
         self.assertEqual(p.returncode, 0)

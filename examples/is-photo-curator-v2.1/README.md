@@ -49,7 +49,7 @@ Every suggestion is grounded in real local contact sheets, video frames, and opt
 
 ### Check token usage
 
-After a review, check the outcome and current picks under the folder name. **核验详情** opens the evidence. Token efficiency or the reason it’s missing stays visible. Exact counts for ordinary agent reviews require matching Codex records. Direct OpenAI API reviews can use the counts returned by the API. Local estimates work without Codex when enough matching material is saved. Open **用量明细**, **用量说明** or Help for details. Reopening a folder needs no new analysis. [How to read the numbers](docs/review-usage.md)
+After a review, check the outcome and current picks under the folder name. **核验详情** opens the evidence. Token efficiency or the reason it’s missing stays visible. Ordinary submissions can use matching Codex decision records or request counts supplied by a host adapter bound to this run and batch. Direct OpenAI API reviews can use the counts returned by the API. Local estimates work without Codex when enough matching material is saved. Open **用量明细**, **用量说明** or Help for details. Reopening a folder needs no new analysis. [How to read the numbers](docs/review-usage.md)
 
 ### Try it with a disposable sample (0 tokens or live)
 

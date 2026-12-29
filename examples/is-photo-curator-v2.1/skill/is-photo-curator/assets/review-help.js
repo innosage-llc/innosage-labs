@@ -72,7 +72,7 @@ addEventListener('DOMContentLoaded', () => {
   try { en = sessionStorage.getItem('pc-help-lang') === 'en'; } catch {}
   const t = (zh, english) => en ? english : zh;
 
-  // Both surfaces use the run's reported counts, comparison and pricing. Never
+  // Both surfaces use the same run receipt. Never
   // derive missing values from the current folder or the user's sign-in.
   const format = n => n.toLocaleString(en ? 'en-US' : 'zh-CN', { maximumFractionDigits: 4 });
   const positive = n => Number.isFinite(n) && n > 0;
@@ -95,6 +95,12 @@ addEventListener('DOMContentLoaded', () => {
     if (u.status === 'unavailable' && (u.collecting || !summary?.verification?.passed)) return null;
     return u;
   }
+  const known = n => Number.isFinite(n) && n >= 0;
+  const fmt = (n, estimate = false) => !known(n) ? t('未知', 'Unknown')
+    : n.toLocaleString(en ? 'en-US' : 'zh-CN', estimate
+      ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 });
+  const clock = ms => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+
   function renderEfficiency(node, summary) {
     const u = usageFor(summary);
     node.lang = en ? 'en' : 'zh-CN';
@@ -102,33 +108,149 @@ addEventListener('DOMContentLoaded', () => {
     const simulated = u.simulated || u.status === 'simulated';
     const caption = simulated ? t('模拟数据', 'Simulation') : t('Token 效率', 'Token efficiency');
     const lines = [];
+    const e = u.efficiency;
+    function units(key, label, raw) {
+      const cells = [];
+      for (const media of ['photo', 'video']) {
+        const row = e?.[media]?.[key];
+        if (!row) continue;
+        const unit = media === 'photo' ? t('张照片', 'photo') : t('分钟原视频', 'source min');
+        const value = fmt(row.raw_per_unit, key === 'estimated');
+        let text = t(`每${unit} ${value} Token`, `${value} tokens/${unit}`);
+        if (known(row.uncached_per_unit)) {
+          const covered = row.cache_coverage === row.count ? '' : ` · ${row.cache_coverage}/${row.count}`;
+          text += t(`（未缓存输入 ${fmt(row.uncached_per_unit)}${covered}）`,
+            ` (${fmt(row.uncached_per_unit)} uncached input${covered})`);
+        }
+        cells.push(text);
+      }
+      if (!cells.length && known(raw)) cells.push(fmt(raw) + t(' Token 合计', ' tokens total'));
+      lines.push([label, cells.join(' · ')].filter(Boolean).join(' '));
+    }
     if (u.status === 'no_calls') lines.push(t('未调用 AI', 'No AI calls'));
-    if ((u.status === 'measured' || u.status === 'simulated') && index(u)) {
-      lines.push((simulated ? '' : t('实测 ', 'Measured ')) + index(u));
+    if (u.status === 'measured' || u.status === 'simulated' || u.status === 'partial') {
+      units('measured', u.status === 'partial' ? t('部分实测', 'Measured part')
+        : simulated ? '' : t('实测', 'Measured'), u.raw);
     }
-    if (u.status === 'partial' && positive(u.raw)) {
-      lines.push((simulated ? '' : t('部分实测 ', 'Measured part ')) +
-        (index(u.recorded_index) || format(u.raw) + ' tokens'));
-    }
-    if (index(u.estimate)) lines.push(estimateLabel(u) + ' ' + index(u.estimate));
-    if (u.status === 'unavailable' && !lines.length) {
+    if (u.estimate) units('estimated', estimateLabel(u), u.estimate.raw);
+    if (u.status === 'unavailable') {
       node.textContent = (simulated ? caption + ' · ' : '') + t(
         'Token 用量无法核实或估算。普通助手分析需匹配本轮 Codex 记录才能实测。',
         'No verified token count or estimate. Agent reviews need matching Codex records for exact counts.'
       );
       return;
     }
-    node.textContent = lines.length ? [caption, ...lines].join(' · ') : '';
+    if (e) {
+      const m = e.measured;
+      const share = known(m.cache_percent) ? fmt(m.cache_percent) + '%' : fmt(null);
+      const coverage = e.observed ? ` (${m.cache_coverage}/${e.observed})` : '';
+      lines.push(t('输入缓存 ', 'Input cached ') + share + coverage);
+      if (positive(e.videos)) lines.push(known(e.seconds_per_minute) ? t(
+        `复核耗时 ${fmt(e.seconds_per_minute)} 秒/原视频分钟`,
+        `Review ${fmt(e.seconds_per_minute)} s/source min`) : t('每分钟复核用时未知', 'Review time per min unknown'));
+      if (known(e.retry_count)) {
+        const observed = e.retry_coverage < e.submissions ? ` (${e.retry_coverage}/${e.submissions})` : '';
+        lines.push(t(`重复提交 ${e.retry_count} 次`, `Resubmissions ${e.retry_count}`) + observed);
+      }
+    }
+    node.replaceChildren();
+    for (const line of [caption, ...lines].filter(Boolean)) node.append(el('span', (node.childElementCount ? ' · ' : '') + line));
   }
 
-  // Help is self-contained. In the workbench the index stays visible above
-  // the breakdown, and methodology has its own persistent disclosure.
+  function renderBreakdown(section, notes, u) {
+    const e = u.efficiency;
+    if (!e) return;
+    const m = e.measured;
+    const fields = [
+      ['photos', t('照片', 'Photos')], ['live_review', t('实况声音', 'Live Photo audio')],
+      ['finish', t('分组核对', 'Group checks')], ['video', t('视频综合', 'Video review')],
+      ['visual', t('视频画面', 'Video frames')], ['selection', t('片段精选', 'Clip selection')],
+      ['overview', t('速览', 'Overview')], ['events', t('事件整理（共用）', 'Events (shared)')],
+      ['shared', t('未归属', 'Unattributed')],
+    ];
+    const source = t('本轮素材', 'Eligible media');
+    const scope = [];
+    if (positive(e.photos)) scope.push(t(`${format(e.photos)} 张照片`, `${format(e.photos)} photos`));
+    if (positive(e.videos)) scope.push(t(`${format(e.videos)} 条视频，原片 ${fmt(e.source_seconds)} 秒`,
+      `${format(e.videos)} videos, ${fmt(e.source_seconds)} source seconds`));
+    if (scope.length) section.append(el('div', source + ' · ' + scope.join(' · ')));
+    if (e.observed) section.append(el('div', t(
+      `共 ${e.observed} 条记录 · 实测 ${m.count} · 本地估算 ${e.estimated.count} · 可归属阶段 ${e.attributed}`,
+      `${e.observed} records · ${m.count} measured · ${e.estimated.count} locally estimated · ${e.attributed} assigned to stages`)));
+    const share = known(m.cache_percent) ? fmt(m.cache_percent) + '%' : fmt(null);
+    section.append(el('div', t(
+      `输入缓存占比 ${share} · 配对记录 ${m.cache_coverage}/${fmt(e.observed || null)} · 缓存 ${fmt(m.cached)} / 输入 ${fmt(m.matched_input)} · 未缓存输入 ${fmt(m.uncached)}`,
+      `Input cached ${share} · Matched records ${m.cache_coverage}/${fmt(e.observed || null)} · Cached ${fmt(m.cached)} / input ${fmt(m.matched_input)} · Uncached input ${fmt(m.uncached)}`)));
+    if (m.count) section.append(el('div', t(
+      `实测覆盖（共 ${m.count} 条） · 输入 ${m.input_coverage} · 输出 ${m.output_coverage} · 推理 ${m.reasoning_coverage} · 输入和输出齐全 ${m.raw_coverage}`,
+      `Coverage in ${m.count} measured records · Input ${m.input_coverage} · Output ${m.output_coverage} · Reasoning ${m.reasoning_coverage} · Both input and output ${m.raw_coverage}`)));
+    if (positive(e.videos)) {
+      const frames = fmt(e.sampled_frames);
+      const rates = [];
+      if (e.video.measured) rates.push(t('实测 ', 'Measured ') + fmt(e.video.measured.per_frame));
+      if (e.video.estimated) rates.push(t('估算 ', 'Estimated ') + fmt(e.video.estimated.per_frame, true));
+      section.append(el('div', t(
+        `视频复核 ${fmt(e.review_seconds)} 秒 · 采样 ${frames} 帧（${fmt(e.sampled_videos)}/${e.videos} 条） · 每帧 Token `,
+        `Video review ${fmt(e.review_seconds)} s · Sampled frames ${frames} (${fmt(e.sampled_videos)}/${e.videos} videos) · Tokens/frame `
+      ) + (rates.join(' · ') || fmt(null))));
+    }
+    const headings = [t('记录', 'Records'), t('输入', 'Input'), t('缓存', 'Cached'), t('输出', 'Output'),
+      t('推理', 'Reasoning'), t('总计', 'Total')];
+    function table(title, rows, time = false) {
+      if (!rows.length) return;
+      const grid = el('div', '', 'pc-metrics');
+      grid.append(el('strong', title));
+      for (const [label, values] of rows) {
+        for (const key of ['measured', 'estimated']) {
+          const r = values[key];
+          if (!r) continue;
+          const est = key === 'estimated';
+          const kind = est ? t('估算', 'Estimate') : t('实测', 'Measured');
+          const line = el('div', '', 'pc-metric');
+          const name = el('span', label);
+          if (time && !est && known(values.context)) name.append(el('small', t('上下文 ', 'Context ') + fmt(values.context)));
+          line.append(name, el('span', kind));
+          const cells = [r.count, r.input, r.cached, r.output, r.reasoning, r.raw];
+          cells.forEach((value, i) => {
+            const cell = el('span');
+            const coverage = [null, r.input_coverage, r.cache_coverage, r.output_coverage, r.reasoning_coverage, r.raw_coverage][i];
+            const suffix = !est && positive(coverage) && coverage < r.count ? ` ${coverage}/${r.count}` : '';
+            cell.append(el('small', headings[i] + suffix, suffix ? 'pc-subset' : ''), el('b', fmt(value, est && i !== 0)));
+            line.append(cell);
+          });
+          grid.append(line);
+        }
+      }
+      section.append(grid);
+    }
+    const stages = fields.filter(([key]) => e.stages[key]).map(([key, label]) => [label, e.stages[key]]);
+    if (e.retries.measured || e.retries.estimated) stages.push([t('其中重复提交', 'Of which repeated'), e.retries]);
+    table(t('各阶段 Token', 'Tokens by stage'), stages);
+    if (e.observed) section.append(el('div', t(
+      `重复提交 ${fmt(e.retry_count)} · 可识别 ${e.retry_coverage}/${e.submissions} 次提交。重复输入已计入各阶段。`,
+      `Resubmissions ${fmt(e.retry_count)} · Known for ${e.retry_coverage}/${e.submissions} submissions. Repeated input is already included in each stage.`)));
+    if (e.retry_input_coverage < e.retry_count) section.append(el('div', t(
+      `可单独归属输入的重复提交 ${e.retry_input_coverage}/${e.retry_count} 次。共用回复中的重复输入未知。`,
+      `Input attributable to ${e.retry_input_coverage}/${e.retry_count} resubmissions. Repeated input within a shared response is unknown.`)));
+    if (e.timeline.length > 1 || known(e.first_input)) {
+      const occupancy = known(e.first_context) ? fmt(e.first_context) + ' → ' + fmt(e.last_context) : fmt(null);
+      const input = known(e.first_input) ? fmt(e.first_input) + ' → ' + fmt(e.last_input) : fmt(null);
+      section.append(el('div', t(`首末实测输入 ${input} · 上下文占用变化 ${occupancy}`,
+        `First and last measured input ${input} · Context occupancy ${occupancy}`)));
+      table(t('本轮用量 · 距开始时间', 'Usage over time · elapsed since start'),
+        e.timeline.map(r => [clock(r.start_ms) + '–' + clock(r.end_ms), r]), true);
+    }
+    notes.append(el('div', t(
+      '输入含缓存，输出含推理。按对应阶段合计除以本轮符合条件的照片数、原视频分钟数或采样帧数。事件与未归属工作单列。缓存占比只用输入和缓存齐全的记录，按总量相除。相同证据再次提交计为重复，不能据此判断缓存。按提交或请求时间分段，视频复核用时取自计时报告。上下文占用以主机报告为准。',
+      'Input includes cache and output includes reasoning. Rates divide stage totals by eligible photos, source minutes or sampled frames. Events and unattributed work stay separate. Cache share uses sums from matched records. Repeated submissions do not prove cache hits. Time groups use submission or request time. Review duration uses the timing report. Only host readings show context occupancy.'
+    ), 'pc-usage-note'));
+  }
+
   function renderUsage(section, summary, methodology) {
     const notes = methodology || section;
     methodology?.replaceChildren();
     const u = usageFor(summary);
     if (!u) { section.replaceChildren(); return; }
-    const known = n => Number.isFinite(n) && n >= 0;
     const simulated = u.simulated === true || u.status === 'simulated';
     const measured = u.status === 'measured' || u.status === 'simulated';
     const partial = u.status === 'partial';
@@ -165,7 +287,8 @@ addEventListener('DOMContentLoaded', () => {
       'Codex 仅统计提交判断的回复，含该回复的上下文。其他对话与准备步骤不计入，登录方式未经确认。',
       'Codex counts decision responses with their input context. Preparation and other chat turns are excluded. Sign-in is unconfirmed.'
     ), 'pc-usage-note'));
-    if (positive(u.videos) && positive(u.photos)) section.append(el('div', t(
+    if ((measured || partial || estimated) && u.efficiency) renderBreakdown(section, notes, u);
+    if (!u.efficiency && positive(u.videos) && positive(u.photos)) section.append(el('div', t(
       `混合素材 · 本轮符合条件的照片 ${format(u.photos)} 张，视频 ${format(u.videos)} 条`,
       `Mixed review · ${format(u.photos)} eligible photos and ${format(u.videos)} videos`
     )));
@@ -173,11 +296,11 @@ addEventListener('DOMContentLoaded', () => {
       `有 Token 记录的调用 · ${format(u.covered)}/${format(u.calls)}`,
       `Calls with token counts · ${format(u.covered)}/${format(u.calls)}`
     )));
-    if (positive(u.estimated_submissions)) section.append(el('div', t(
+    if (!u.efficiency && positive(u.estimated_submissions)) section.append(el('div', t(
       `本地估算覆盖 ${format(u.estimated_submissions)} 次提交 · 仅计可见材料`,
       `Local estimate covers ${format(u.estimated_submissions)} submission${u.estimated_submissions === 1 ? '' : 's'} · visible material only`
     )));
-    if (estimated || partial) {
+    if (!u.efficiency && (estimated || partial)) {
       if (positive(u.photos) && !u.videos) section.append(el('div', t(
         `本轮符合条件的照片 ${format(u.photos)} 张`, `${format(u.photos)} eligible photos this run`
       )));
@@ -187,7 +310,7 @@ addEventListener('DOMContentLoaded', () => {
     }
     if (estimated) {
       const e = u.estimate;
-      if (!methodology) section.append(el('strong', estimateLabel(u) + ' · ' + estimated, 'pc-usage-value'));
+      notes.append(el('strong', estimateLabel(u) + ' · ' + estimated, 'pc-usage-value'));
       if (positive(e.raw)) section.append(el('div', t(
         `约 ${format(e.raw)} Token · 按材料中的文字、图像与判断估算`,
         `About ${format(e.raw)} tokens from review text, images and decisions`
@@ -223,7 +346,7 @@ addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (partial) {
-      if (!methodology && index(u.recorded_index)) section.append(el('strong',
+      if (index(u.recorded_index)) notes.append(el('strong',
         (simulated ? simulation : t('部分实测', 'Measured part')) + ' · ' + index(u.recorded_index), 'pc-usage-value'));
       section.append(el('div', t(
         '下列计数仅覆盖有记录的部分，不能推算整轮费用。',
@@ -233,9 +356,9 @@ addEventListener('DOMContentLoaded', () => {
 
     const unit = unitLabel(u.unit);
     const comparable = measured && unit && known(u.value);
-    if (comparable && !methodology) {
+    if (comparable) {
       const value = format(u.value);
-      section.append(el('strong', t(
+      notes.append(el('strong', t(
         `参考指数 · ${unit} ${value} 加权单位`,
         `Reference index · ${value} weighted units ${unit}`
       ), 'pc-usage-value'));
@@ -243,9 +366,9 @@ addEventListener('DOMContentLoaded', () => {
 
     const counts = el('dl');
     function count(label, n) {
-      if (!known(n)) return;
+      if (!known(n) && !u.efficiency) return;
       const pair = el('div');
-      pair.append(el('dt', label), el('dd', format(n)));
+      pair.append(el('dt', label), el('dd', fmt(n)));
       counts.append(pair);
     }
     count(t('输入', 'Input'), u.input);
@@ -253,23 +376,17 @@ addEventListener('DOMContentLoaded', () => {
     count(t('输出', 'Output'), u.output);
     count(t('其中用于推理', 'Reasoning output'), u.reasoning);
     count(partial ? t('已知 Token 数', 'Recorded tokens') : t('Token 总数', 'Total tokens'), u.raw);
-    if (measured && !(comparable && u.unit === 'total')) count(t('本轮加权单位', 'Weighted units this run'), u.weighted);
+    if (measured && !(comparable && u.unit === 'total') && known(u.weighted))
+      notes.append(el('div', t('本轮加权单位 ', 'Weighted units this run ') + format(u.weighted)));
     if (measured && u.unit === 'photos') count(t('符合条件的照片', 'Eligible photos'), u.photos);
     if (measured && u.unit === 'video') count(t('原视频时长（秒）', 'Source video (seconds)'), u.seconds);
     if (counts.childElementCount) section.append(counts);
     if (!measured) return;
 
     if (comparable) notes.append(el('div', t(
-      'pc-work-v1 = 未缓存输入 + 0.05 × 已缓存输入 + 5 × 输出。同类任务中，数值越低越省。',
-      'pc-work-v1 = uncached input + 0.05 × cached input + 5 × output. Lower means less work for similar reviews.'
+      'pc-work-v1 = 未缓存输入 + 0.05 × 已缓存输入 + 5 × 输出。',
+      'pc-work-v1 = uncached input + 0.05 × cached input + 5 × output.'
     ), 'pc-usage-note'));
-    if (u.method === 'api_key' && typeof u.simulated === 'boolean') {
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(u.price_date) ? t(` · ${u.price_date} 费率`, ` · ${u.price_date} rates`) : '';
-      const usd = known(u.usd) ? u.usd.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 10 }) : '';
-      const label = simulated ? t('模拟 API 费用估算', 'Simulated API cost estimate')
-        : t('按 API 标准费率估算', 'Estimated standard API cost');
-      section.append(el('div', usd && date ? `${label} ${usd} USD${date}` : t('暂无 API 费用估算', 'API cost estimate unavailable')));
-    }
   }
   window.reviewUsage = { t, renderEfficiency, renderUsage };
   document.dispatchEvent(new Event('review-language'));
@@ -741,8 +858,8 @@ addEventListener('DOMContentLoaded', () => {
         ...(s.can_undo ? [ask('undo')] : []),
       ] : []));
     row('diag', '导出本地诊断包', 'Export local diagnostics',
-      paragraph('仅包含步骤、耗时与错误代码，绝不包含照片、文件名或对话内容。',
-        'Contains step timings and error codes only — never photos, file names, or chats.'),
+      paragraph('包含步骤、耗时、用量统计与错误代码，不含照片、文件名或对话内容。',
+        'Includes timings, usage counts and error codes. Excludes photos, file names and chats.'),
       button(t('下载诊断包 (.zip)', 'Download diagnostics (.zip)'), () => window.pcDiagnostics?.download(), 'rh-action'));
 
     if (s.revision) {

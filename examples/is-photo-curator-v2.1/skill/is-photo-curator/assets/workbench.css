@@ -1653,7 +1653,11 @@ button.wb-sound-link:hover { text-decoration-color: currentColor; }
 .wb-result > * + *::before { content: '·'; margin-inline: 8px; color: var(--text-muted); }
 .wb-result .is-passed { color: var(--bg-brand); font-size: 16px; }
 .wb-result .is-warning { color: var(--text-warning); }
-.wb-efficiency { color: var(--text-secondary); font-size: 13px; text-wrap: balance; }
+.wb-efficiency { color: var(--text-secondary); font-size: 13px; line-height: 1.6; text-wrap: pretty; }
+.wb-efficiency > span { display: inline-block; max-width: 100%; white-space: pre-wrap; }
+.wb-efficiency > span:first-child { font-weight: 600; }
+.wb-review-unit:has(.wb-efficiency) { max-width: 100%; }
+.wb-usage-toggle { flex: none; }
 .wb-verify-summary button, .pc-method summary {
   color: var(--bg-brand);
   background: none;
@@ -1766,6 +1770,35 @@ button.wb-sound-link:hover { text-decoration-color: currentColor; }
 .pc-usage dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .pc-usage dd { margin: 0; font-weight: 600; text-align: end; }
 .pc-usage-note { margin-bottom: 4px; }
+.pc-metrics { container-type: inline-size; margin-block: 12px; }
+.pc-metrics > strong { display: block; margin-bottom: 4px; }
+.pc-metric {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr repeat(6, minmax(0, 1fr));
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-block: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.pc-metric span:has(b) { text-align: end; }
+.pc-metric small { display: block; font-size: 12px; color: var(--text-secondary); }
+.pc-metric b { font-weight: 600; }
+.pc-metric span:nth-child(2) { color: var(--text-secondary); }
+@container (min-width: 761px) {
+  .pc-metric:not(:first-of-type) span:has(b) small:where(:not(.pc-subset)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+}
+@container (max-width: 760px) {
+  .pc-metric { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pc-metric span:first-child { grid-column: span 2; font-weight: 600; }
+  .pc-metric span:nth-child(2) { text-align: end; }
+  .pc-metric span:has(b) { text-align: start; }
+}
 .wb-time-report .pc-longest { font-size:14px; color:#39634c; }
 .wb-time-report .pc-phase>summary { background:linear-gradient(#73ad89,#73ad89) left bottom / var(--share) 3px no-repeat; }
 .wb-time-report .pc-unknown>summary { background-image:linear-gradient(#a3aaa6,#a3aaa6); }

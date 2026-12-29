@@ -88,11 +88,11 @@ python3 -B scripts/workspace.py --root "<FOLDER>" curation-submit --run "<RUN>" 
 The command checks the effective sign-in automatically. The default allows an existing ChatGPT session only. **Only with explicit user authorization for the cost and provider of this batch**, choose one of these alternatives.
 
 * `--codex --allow-api-cost` requires an existing Codex API-key sign-in. Counts are available, but the app-server does not attest the final tariff.
-* Replace `--codex` with `--openai-api --allow-api-cost` to use the direct OpenAI Responses client with an existing `OPENAI_API_KEY`. This path can report an estimated cost from the returned model, tier and token details. Never ask for a key or copy one into chat or arguments.
+* Replace `--codex` with `--openai-api --allow-api-cost` to use the direct OpenAI Responses client with an existing `OPENAI_API_KEY`. The reviewer keeps the returned usage when available. Never ask for a key or copy one into chat or arguments.
 
 No command changes login or switches billing methods. A flag authorizes one batch, including a possible billable attempt that fails validation. Never run an automatic paid retry. Check the saved receipt and outstanding batch before continuing. After an interruption, use `curation-step --run "<RUN>" --begin` to recover the current page. An empty finish check is local. A page of group checks can return another batch number. It requires a separate decision before any further paid request.
 
-Continue with the returned batch through the usual verification. Older unverified previews, changed originals, complex evidence, additional context, event revisions or unsupported clients can require interactive review. Use the normal workflow with user-approved scope, preserve the checkpoint and disclose any gap. Never issue an extra call to fill in counters. The workbench **本轮核验摘要** and Help show attributed tokens and the reference index, plus dated standard API estimates when supported. A local estimate describes visible work when counters are missing. The optional video performance fields below cannot establish billing or whole-run usage.
+Continue with the returned batch through the usual verification. Older unverified previews, changed originals, complex evidence, additional context, event revisions or unsupported clients can require interactive review. Use the normal workflow with user-approved scope, preserve the checkpoint and disclose any gap. Never issue an extra call to fill in counters. The workbench **本轮核验摘要** and Help show attributed tokens and coverage. Weighted units appear in the calculation notes. A local estimate describes visible work when counters are missing. The optional video performance fields below cannot establish billing or whole-run usage.
 
 ## 3. Performance & Large-Folder Discipline
 - **2 turns per batch**: Prefer `curation-submit --run "<RUN>" --batch <N> - --begin-next` via stdin heredoc over writing an intermediate JSON file on a separate turn.
@@ -112,12 +112,6 @@ earlier observations. Only compare completed windows. Evidence counts describe
 generated sheets and JSON bytes, not what the model read. The cumulative byte
 counter covers observed video evidence, excluding photos and conversation history.
 
-If the host exposes usage, pass PC_HOST_METRICS as a per-command JSON environment
-variable on curation-submit only. Use actual measurements from the preceding review
-turn. Omit unavailable fields. Never include prompts, transcripts or credentials.
-Supported integer fields are input_tokens, cached_tokens, context_tokens (current
-occupancy), context_limit, compactions (during this turn), inference_ms.
-Optional model and effort use the export allowlist. The last sampled submission
-represents the clip. Missing telemetry is unknown. Compare similar clips with
-and without compaction at similar retry counts. A larger context alone cannot
-establish the cause of latency.
+A host integration can set `PC_HOST_METRICS` for one ordinary `curation-submit` command. Supply actual measurements only. Never ask an agent to invent counts. The active review owner must match. Use `scope` equal to `request`, the current `run`, numeric `batch`, and unique provider `response_id`. Only a hash of the identifier is kept. Supply available nonnegative integer fields `input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens` and `context_tokens` (current occupancy). Use the same response ID for every submission issued by that response. Never pass thread totals, secrets, prompts or transcripts. Omit unavailable fields. The native Codex observer takes precedence.
+
+Untagged legacy command metrics remain diagnostic samples only. The run receipt deduplicates responses before attributing them to an exact clip and inventory round. The ZIP includes `review-usage.json` and the measured or estimated per-clip subset under `usage` in `video-performance.jsonl`. The elapsed-time series covers this run only. Older records cannot recover missing details.

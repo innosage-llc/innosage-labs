@@ -97,8 +97,7 @@ def response(path, tool, since):
             counts = [values.get(k) for k in ('input_tokens', 'cached_input_tokens',
                                              'output_tokens', 'reasoning_output_tokens')]
             import review_usage
-            if (not review_usage.valid(counts) or type(values.get('total_tokens')) is not int
-                    or values['total_tokens'] != counts[0] + counts[2] or not values['total_tokens']):
+            if not review_usage.consistent(counts, values.get('total_tokens')):
                 return
             # A repeated response is trustworthy only when every copy agrees.
             # Compare just the exact response records in this same bounded read.
@@ -115,6 +114,30 @@ def response(path, tool, since):
             return dict(source='codex_host', key=key, counts=counts, method='unknown', incomplete=False)
         elif b'"type":"item_completed"' not in prefix[:160]:
             return
+
+
+def supplied(state):
+    """Optional command-scoped host adapter. Never promote loose diagnostics to a request."""
+    import review_usage
+    try:
+        raw = json.loads(os.getenv('PC_HOST_METRICS', '')[:2048])
+    except (ValueError, RecursionError):
+        return
+    if (not isinstance(raw, dict) or raw.get('scope') != 'request'
+            or not state.get('review_owner') or state['review_owner'] != curation_control.reviewer(state)
+            or not isinstance(raw.get('response_id'), str) or not raw['response_id'].strip()
+            or not state.get('run') or raw.get('run') != state['run']
+            or not review_usage.count(raw.get('batch')) or raw['batch'] != state.get('claimed')
+            or not state.get('claim') or not state.get('begun') or state.get('status') != 'review'):
+        return
+    counts = [raw.get(k) for k in ('input_tokens', 'cached_tokens', 'output_tokens', 'reasoning_output_tokens')]
+    if not review_usage.consistent(counts, raw.get('total_tokens')):
+        return
+    key = hashlib.sha256(json.dumps([state['run'], raw['response_id']]).encode()).hexdigest()
+    attempt = dict(source='host', key=key, counts=counts, method='unknown', incomplete=False)
+    if review_usage.count(raw.get('context_tokens')):
+        attempt['context_tokens'] = raw['context_tokens']
+    return attempt
 
 
 def pending(state, tool):
@@ -140,7 +163,8 @@ def finish(runtime, tool, attempt):
             return
         record = state['usage_record']
         if attempt:
-            record['attempts'].append(attempt)
+            import review_efficiency
+            record['attempts'].append(dict(attempt, parts=[review_efficiency.part(r) for r in rows]))
             record['unmetered'] = [r for r in record['unmetered'] if r not in rows]
             record['external'] = bool(record['unmetered'] or record.get('prior_gap'))
         else:

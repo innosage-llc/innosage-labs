@@ -2,7 +2,7 @@
 
 ## Automatic efficiency
 
-PC-15 covers usage sources and gaps. Ordinary agent reviews need matching Codex decision records for exact counts. Direct OpenAI API usage and local estimates work without Codex. PC-10 checks the collapsed summary, details and Help in both languages. If counts cannot be verified and matching material is insufficient for an estimate, the workbench explains why. Partial measurements remain separate from estimates. These numbers do not affect any decision, request or sound setting.
+PC-15 covers usage sources and gaps. Ordinary submissions can use matching Codex decision records or request counts supplied by a host adapter bound to this run and batch. Direct OpenAI API usage and local estimates work without Codex. PC-10 checks the collapsed summary, details and Help in both languages. If counts cannot be verified and matching material is insufficient for an estimate, the workbench explains why. Partial measurements remain separate from estimates. These numbers do not affect any decision, request or sound setting.
 
 ## How AI Reviews Your Folder (15-Second Overview)
 1. **Local Prep (0 AI tokens):** Scans your folder on your computer, fingerprints originals, extracts offline EXIF/QuickTime GPS, pairs Apple Live Photos + `.AAE` sidecars, and renders numbered 4×4 contact sheets and video keyframes inside `.photo-curator/v2.1/`.
