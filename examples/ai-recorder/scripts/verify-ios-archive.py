@@ -10,6 +10,19 @@ from pathlib import Path
 CAMPLUS_SHA256 = "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
 
 
+# Check the actual shipped iPhone bundle in addition to source-level tests.
+# These markers are necessary evidence only. They do not prove a live handoff.
+PRO_RECOVERY_MARKERS = (
+    b"Check status", b"Audio received", b"Upload on hold", b"Accepted for transcription",
+    b"Save transcript", b"recovery_unavailable", b"RESULT_READY", b"transferStarted",
+)
+
+
+def verify_internal_recovery(bundle):
+    if any(marker not in bundle for marker in PRO_RECOVERY_MARKERS):
+        raise ValueError("internal TestFlight bundle lacks Staging Pro status or recovery controls")
+
+
 def read_plist(path):
     with path.open("rb") as stream:
         return plistlib.load(stream)
@@ -35,6 +48,7 @@ def verify(archive):
         # Inspect the shipped Hermes bundle. A generic adapter can accidentally
         # shadow the iOS-specific one even when native autolinking succeeds.
         bundle = (app / "main.jsbundle").read_bytes()
+        verify_internal_recovery(bundle)
         if not all(key in bundle for key in (b"RecorderInterview", b"cameraBlocked", b"Add camera")):
             errors.append("internal TestFlight bundle lacks the Record camera entry")
         if b"InterviewController" not in (app / app_info["CFBundleExecutable"]).read_bytes():

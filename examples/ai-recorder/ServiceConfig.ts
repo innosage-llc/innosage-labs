@@ -28,7 +28,7 @@ export function serviceForWorker(workerURL: string): InnoSageServiceId {
 
 export function permitsSavedProRecovery(platform: string, origin: string | undefined, service: ServiceId, publicStore: boolean) {
   if (publicStore) return false;
-  if (platform === 'android') return service === 'staging';
+  if (platform === 'android' || platform === 'ios') return service === 'staging';
   if (platform !== 'web' || !origin) return false;
   if (service === 'production') return origin === 'https://recorder.innosage.co';
   if (service !== 'staging') return false;

@@ -106,6 +106,8 @@ type Props = {
   isProduction: boolean;
   hasOperation: boolean;
   jobState?: string;
+  proStatus?: { title: string; detail: string };
+  onSaveReady?: () => void;
   operationEnded: boolean;
   operationPending: boolean;
   statusUnknown: boolean;
@@ -131,7 +133,7 @@ type Props = {
 export function InnoSageTranscriptAction({
   loading, serviceReady, canUseFree, supportsPro, publicMode = false, stagingAudioOnly = false,
   showEmptyState, webLibrary, nativeDetail, importedVideo, usePro,
-  canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
+  canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded, proStatus, onSaveReady,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
   retryingRecovery, onRetryRecovery, confirmRestart,
   handoffUnconfirmed, checkedMessage, handoffDiagnostic, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onConfirmStop, onTranscribe,
@@ -153,7 +155,7 @@ export function InnoSageTranscriptAction({
 
   const lockedJob = hasOperation && !operationEnded;
   // Transcript exposes RESERVED as "Ready to upload".
-  const canResumeUpload = lockedJob && jobState === 'Ready to upload';
+  const canResumeUpload = !proStatus && lockedJob && jobState === 'Ready to upload';
   const checkOnly = operationPending || statusUnknown || (lockedJob && !canResumeUpload);
   const proUnavailable = !supportsPro && (usePro || (isProduction && !canUseFree));
   const freeUnavailable = !usePro && !canUseFree;
@@ -166,9 +168,11 @@ export function InnoSageTranscriptAction({
   const limit = usePro ? 'Up to 4 hours and 512 MiB' : 'Up to 15 min and 50 MB';
   const environment = publicMode ? undefined : isProduction ? 'Production' : 'Staging';
   const savedStatus = statusUnknown ? 'Status unknown'
+    : proStatus ? proStatus.title
     : handoffUnconfirmed ? 'Upload handoff unconfirmed'
     : jobState ?? 'Saved transcription';
   const detail = statusUnknown ? 'Check again to see whether your recording was received.'
+    : proStatus ? proStatus.detail
     : handoffUnconfirmed ? (offerRecovery
       ? 'Retry recovery checks this same transcription again. It won’t send your audio again.'
       : 'The service hasn’t confirmed that processing started. You can check again later.')
@@ -221,7 +225,7 @@ export function InnoSageTranscriptAction({
       {hasOperation ? <View style={{ gap: spacing.sm }}>
         <Text accessibilityRole="header" accessibilityLiveRegion="polite"
           style={[typography.heading, { color: palette.text }]}>{savedStatus}</Text>
-        {serviceReady && (checkOnly || checkedMessage) ? <Text accessibilityLiveRegion="polite" style={body}>
+        {serviceReady && (checkOnly || checkedMessage || proStatus) ? <Text accessibilityLiveRegion="polite" style={body}>
           {retryingRecovery ? 'Checking for the original transcript…' : checkingStatus ? 'Checking status…' : checkedMessage || detail}
         </Text> : null}
         {lockedJob && !canUpload && !publicMode ? <Text style={[typography.dayLabel, { color: palette.muted }]}>
@@ -267,6 +271,8 @@ export function InnoSageTranscriptAction({
         </View>
       ) : checkOnly ? (
         <View style={{ gap: spacing.sm }}>
+          {onSaveReady ? <ActionButton title="Save transcript" variant="primary"
+            disabled={checkingStatus} onPress={onSaveReady} /> : null}
           {offerRecovery ? <ActionButton title="Retry recovery" variant="primary"
             disabled={checkingStatus || retryingRecovery} onPress={onRetryRecovery} /> : null}
           <ActionButton title="Check status" variant={offerRecovery ? 'text' : 'tonal'}

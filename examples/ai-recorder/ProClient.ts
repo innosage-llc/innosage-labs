@@ -1,3 +1,4 @@
+import { classifyProStatus, type ProPhase } from './proHandoff.ts';
 import { localMatchPlan, type LocalMatchPlan } from './deviceMatchPlan.ts';
 import { completedSpeakerOutcome } from './transcriptCompletion.ts';
 import { formatServiceSpeakers } from './speakerTranscript.ts';
@@ -19,6 +20,7 @@ export type SpeakerResult = {
 };
 export type TranscriptionResult = {
   state: string;
+  proPhase?: ProPhase;
   handoffUnconfirmed?: true;
   localHandoffDiagnostic?: HandoffDiagnostic;
   transcript?: string;
@@ -26,6 +28,7 @@ export type TranscriptionResult = {
 };
 type Session = {
   state: string;
+  decision: 'created' | 'idempotent';
   operation: string;
   scope: string;
   sessionId: string;
@@ -101,7 +104,7 @@ export class ProClient {
       "recorder.pro." + new URL(workerURL).hostname.replace(/[^\w.-]/g, "_");
   }
 
-  private async request(url: string, init: RequestInit = {}) {
+  private async request(url: string, init: RequestInit = {}, firstReservation = false) {
     const timeout = AbortSignal.timeout(30_000);
     const signal = init.signal
       ? AbortSignal.any([init.signal, timeout])
@@ -125,6 +128,18 @@ export class ProClient {
           "Pro authorization is unavailable or expired. Check your API key.",
           "authorization",
         );
+      if (firstReservation) {
+        // Draft distinguishes explicit refusals from an upstream timeout or lost
+        // response. A status code alone cannot release the saved intent.
+        const detail = await response.json().catch(() => null);
+        const declined = (response.status === 409 && detail?.decision === 'busy') ||
+          (detail?.success === false && (
+            (response.status === 422 && detail.error === 'speaker_unavailable') ||
+            (response.status === 503 && detail.error === 'transcription_capacity_unavailable')));
+        if (declined)
+          throw new ProServiceError("The service declined this request before upload.", "reservation_refused");
+        throw new ProServiceError("The reservation is unconfirmed. Keep this recording.", "recovery_unavailable");
+      }
       if (response.status === 413)
         throw new Error("This recording exceeds the supported file size.");
       if (response.status === 422) {
@@ -189,6 +204,7 @@ export class ProClient {
     operation: ProOperation,
     recording: string,
     signal?: AbortSignal,
+    firstReservation = false,
   ): Promise<Session> {
     const profile = await this.profile();
     if (
@@ -213,6 +229,7 @@ export class ProClient {
           diarization: { enabled: operation.identifySpeakers },
         }),
       },
+      firstReservation,
     );
     const value = await response.json();
     if (
@@ -355,11 +372,13 @@ export class ProClient {
   /** Recover only the saved Router session; never acquire upload authority. */
   async readExistingOperation(
     operation: ProOperation, recording: string, signal?: AbortSignal,
+    mode: 'result' | 'status' | 'save' = 'result',
   ): Promise<TranscriptionResult> {
+    const strict = mode !== 'result';
     if (operation.workerURL !== this.workerURL)
       throw new ProServiceError("This transcription is not available for recovery here.", "recovery_unavailable");
     const key = this.sessionKey(recording, operation);
-    if (await this.store.getItemAsync(key + ".confirmed-stop") === operation.accountScope)
+    if (!strict && await this.store.getItemAsync(key + ".confirmed-stop") === operation.accountScope)
       return { state: "CANCELLED" };
     const raw = await this.store.getItemAsync(key);
     const session: Session | null = raw ? JSON.parse(raw) : null;
@@ -367,12 +386,40 @@ export class ProClient {
         session.routerBaseUrl !== this.routerURL || !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) ||
         typeof session.controlCapability !== "string" || session.controlCapability.length < 16)
       throw new ProServiceError("The original session could not be verified. Your audio was not sent again.", "recovery_unavailable");
-    if (!Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now())
+    if (strict && (!/^tx_[A-Za-z0-9_-]{32}$/.test(session.sessionId) ||
+        typeof operation.identifySpeakers !== 'boolean' || !operation.accountScope ||
+        !/^[A-Za-z0-9._~-]+$/.test(session.controlCapability)))
+      throw new ProServiceError("The saved session is incomplete. Keep your recording.", "recovery_unavailable");
+    if (!Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now() + (strict ? 5000 : 0))
       throw new ProServiceError("Permission to check the original transcription has expired. Your recording stays on this device.", "control_expired");
     signal?.throwIfAborted();
     try {
       const status = await this.status(session, signal);
       this.assertNotExpiredReceipt(status.state);
+      if (strict) {
+        signal?.throwIfAborted();
+        const proPhase = classifyProStatus(status, operation.sourceBytes);
+        if (!proPhase || await this.store.getItemAsync(key) !== raw)
+          throw new ProServiceError("The service could not verify this saved transcription.", "recovery_unavailable");
+        const stillAuthorized = () => {
+          signal?.throwIfAborted();
+          if (session.controlExpiresAt * 1000 <= Date.now() + 5000)
+            throw new ProServiceError("Permission to check this transcription has expired.", "control_expired");
+        };
+        stillAuthorized();
+        if (proPhase === 'ready' && mode === 'save') {
+          const result = await this.readResult(operation, recording, { session, status }, signal);
+          if (await this.store.getItemAsync(key) !== raw)
+            throw new ProServiceError("The saved session changed. Reopen the recording.", "recovery_unavailable");
+          stillAuthorized();
+          return result;
+        }
+        const ambiguous = proPhase === 'unconfirmed' || proPhase === 'protected';
+        const diagnostic = ambiguous ? diagnosticFromObservation(operation, session, status, Date.now()) : undefined;
+        return { state: proPhase === 'ready' ? 'RESULT_READY' : proPhase === 'protected' ? 'PROTECTED' : status.state, proPhase,
+          ...(ambiguous ? { handoffUnconfirmed: true as const } : {}),
+          ...(diagnostic ? { localHandoffDiagnostic: diagnostic } : {}) };
+      }
       if (status.state === "CANCELLED" && (!this.allowHandoffStop || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
       return await this.readResult(operation, recording, { session, status }, signal);
     } catch (error) {
@@ -435,6 +482,44 @@ export class ProClient {
       }
     }
     return { state: "COMPLETED", transcript, speakerLabeling: completedSpeakerOutcome(operation.identifySpeakers, speakers) };
+  }
+
+  /** Only for a newly persisted iPhone intent. A saved session is never a transfer grant. */
+  async sendNewRecording(
+    operation: ProOperation, recording: string, file: Blob, hash: () => Promise<string>,
+    signal: AbortSignal | undefined, beforeTransfer: () => Promise<void>,
+  ): Promise<TranscriptionResult> {
+    signal?.throwIfAborted();
+    if (file.size !== operation.sourceBytes || !file.size || file.size > PRO_SOURCE_LIMIT)
+      throw new Error("The source is unavailable or has changed.");
+    const key = this.sessionKey(recording, operation);
+    if (await this.store.getItemAsync(key) !== null || this.recoveries.has(key))
+      throw new ProServiceError("Check the saved transcription before continuing.", "recovery_unavailable");
+    const task = this.reserve(operation, recording, signal, true);
+    this.recoveries.set(key, task);
+    const session = await task.finally(() => this.recoveries.delete(key));
+    const check = () => this.readExistingOperation(operation, recording, signal, 'status');
+    // A repeated key might already have been used. Observe it without issuing a PUT.
+    if (session.decision !== 'created' || session.state !== 'RESERVED') return check();
+    if (file.size > session.maxBytes) throw new Error("This source exceeds the service limit.");
+    const observation = await check();
+    if (observation.proPhase !== 'reserved') return observation;
+    const sha256 = await hash();
+    if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error("Could not verify the recording.");
+    if (this.deviceVoice && operation.identifySpeakers)
+      await this.store.setItemAsync(key + ".voice-source",
+        [operation.accountScope, session.sessionId, sha256].join("/")).catch(() => undefined);
+    await beforeTransfer();
+    signal?.throwIfAborted();
+    if (await this.store.getItemAsync(key) !== JSON.stringify(session) ||
+        Math.min(session.uploadExpiresAt, session.controlExpiresAt) * 1000 <= Date.now() + 5000)
+      throw new ProServiceError("Upload permission changed. Check this transcription again.", "recovery_unavailable");
+    signal?.throwIfAborted();
+    await this.uploadFile(this.path(session) + "/upload", file, {
+      Authorization: `Bearer ${session.uploadCapability}`,
+      "Content-Type": "audio/mp4", "Content-Length": String(file.size), "X-Content-SHA256": sha256,
+    }, signal);
+    return check();
   }
 
   async upload(
@@ -533,6 +618,10 @@ export class ProClient {
       operation.workerURL !== this.workerURL
     )
       throw new Error("Invalid cleanup binding.");
+    if (existingOnly && (!Number.isSafeInteger(session.controlExpiresAt) ||
+        !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) || typeof session.controlCapability !== 'string' ||
+        session.controlCapability.length < 16 || await this.store.getItemAsync(key) !== saved))
+      throw new ProServiceError("Original cleanup could not be verified.", "recovery_unavailable");
     if (session.controlExpiresAt * 1000 <= Date.now() + 5000) {
       if (existingOnly) throw new ProServiceError("Verified original remains saved; remote cleanup could not be confirmed.", "control_expired");
       session = await this.session(operation, recording, undefined, true);
@@ -557,6 +646,8 @@ export class ProClient {
           });
       }
     }
+    if (existingOnly && await this.store.getItemAsync(key) !== saved)
+      throw new ProServiceError("The original session changed. Reopen the recording.", "recovery_unavailable");
     if (this.deviceVoice) await this.store.deleteItemAsync(key + ".voice-source");
     await this.store.deleteItemAsync(key);
   }

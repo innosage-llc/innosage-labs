@@ -52,6 +52,13 @@ In Settings, select the environment and verify its existing InnoSage Pro key. Re
 
 Check that the signed app has the boolean `RecorderInternalTestFlight=true` and run `scripts/verify-ios-archive.py`. It verifies the expected model in the signed app alongside the export declaration and symbols. Distribute with Xcode’s **TestFlight Internal Only** option (export plist `testFlightInternalTestingOnly=true`, `uploadSymbols=true`) to the existing internal group. The regular `testflight` store profile continues to use Production Free.
 
+## Internal iPhone Staging Pro checks
+
+1. Run the platform, transcript and type checks below. Require a signed internal archive with the reviewed build number, revision, internal flag and verified recovery markers. A JavaScript export alone cannot verify a signed archive or a device installation.
+2. Use disposable recordings and a local controlled responder to test interrupted reservations, interrupted uploads and missing replies on both sides of acceptance. Force-quit, relaunch and reopen each item. Expect no request until **Check status**. Each check must issue only a status GET for the saved operation. A missing session, expired permission, conflicting response or protected job must keep the recording and forbid another upload. Confirm that an explicit pre-upload refusal is distinct from a lost reply.
+3. Check that **Audio received** can precede **Accepted for transcription** and **Transcribing**. Verify that **Save transcript** rechecks a ready job, stores the correct result durably and requests cleanup only for that operation. Reopen offline to verify the saved result. Test an interrupted cleanup without starting a new transcription.
+4. Require separate service clearance and a successful authorized end-to-end check before any live exercise. Verify the exact build installed on the test phone. Use only a new, disposable ordinary Pro clip, with speaker identification off. Require one reservation, one verified upload, one accepted job, a matching saved result, confirmed cleanup, and zero duplicate work. Stop on an unexpected state. Retain only sanitized evidence. Never use a previous uncertain recording for the check.
+
 ## Commands after account/project/signing prerequisites are authorized
 
 Run from `examples/ai-recorder`, using the official `eas-cli` npm package:
