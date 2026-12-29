@@ -51,6 +51,14 @@ STATIC_ASSETS = frozenset({
 })
 
 
+def _root_readable():
+    try:
+        with os.scandir(ROOT):
+            return True
+    except OSError:
+        return False
+
+
 def video_api():
     try:
         import video_review
@@ -482,6 +490,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 curation.project_progress(progress)
                 progress.pop('usage_record', None)
                 progress.pop('review_owner', None)
+                progress.pop('superseded_owners', None)
                 progress.pop('last_receipt', None)
                 progress['workspace'] = str(ROOT)
                 from curation_diagnostics import video_history
@@ -615,7 +624,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             import fresh_review
             return self.respond(200, {
                 'workspace': str(ROOT), 'protocol': APP_PROTOCOL, 'revision': LOADED_REVISION, 'upgrade_key': UPGRADE_KEY,
-                'fresh_handoff': fresh_review.HANDOFF_VERSION,
+                'fresh_handoff': fresh_review.HANDOFF_VERSION, 'root_readable': _root_readable(),
             })
 
         if path.startswith(base + 'burst-gif/'):

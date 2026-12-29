@@ -19,6 +19,21 @@ REPAIRS = ('preview', 'context', 'live_audio', 'stale_photo')
 
 LEASE_SECONDS = 900
 CONTACT_WINDOW = 120
+MAX_SUPERSEDED = 32
+
+
+class OwnershipError(ValueError):
+    def __init__(self, message, payload):
+        self.payload = payload
+        super().__init__(message)
+
+
+class TakeoverRequired(OwnershipError):
+    pass
+
+
+class OwnerSuperseded(OwnershipError):
+    pass
 
 
 def reviewer(state):
@@ -27,33 +42,257 @@ def reviewer(state):
         return hashlib.sha256((state['run']+'|'+identity).encode()).hexdigest()
 
 
+def _superseded_entries(state):
+    raw = state.get('superseded_owners')
+    if not isinstance(raw, list):
+        return []
+    entries = []
+    for item in raw:
+        if isinstance(item, str):
+            entries.append(dict(run=state.get('run'), owner=item))
+        elif isinstance(item, dict) and isinstance(item.get('owner'), str):
+            entries.append(dict(run=item.get('run') or state.get('run'), owner=item['owner']))
+    return entries
+
+
+def is_superseded(state):
+    """Return True when the current session was explicitly superseded by a later owner epoch."""
+    if not isinstance(state, dict) or not state.get('superseded_owners'):
+        return False
+    current = reviewer(state)
+    owner = state.get('review_owner')
+    if current and owner and current == owner:
+        return False
+    for entry in _superseded_entries(state):
+        run = entry.get('run')
+        if not run:
+            continue
+        candidate = reviewer({'run': run})
+        if candidate and candidate == entry['owner']:
+            return True
+    return False
+
+
+def has_saved_progress(state):
+    """Rule A vs Rule B boundary: True only when saved progress or an active non-empty review exists."""
+    if not isinstance(state, dict) or state.get('status') == 'ready':
+        return False
+    if state.get('submitted', 0) > 0:
+        return True
+    if state.get('clearing'):
+        return True
+    if state.get('claim') and state.get('status') in ('review', 'checking', 'blocked', 'paused'):
+        return True
+    if state.get('status') in ('review', 'checking', 'paused') and any(
+        isinstance(v, int) and v > 0 for v in (state.get('counts') or {}).values()
+    ):
+        return True
+    return False
+
+
+def saved_progress(state, runtime=None):
+    """Privacy-safe progress counts for takeover confirmation prompts."""
+    counts = state.get('counts') or {}
+    rows = state.get('rows') or {}
+    photos_row = rows.get('photos') or {}
+    videos_row = rows.get('videos') or {}
+    photos_total = counts.get('photos') if isinstance(counts.get('photos'), int) else photos_row.get('total')
+    photos_done = photos_row.get('done') if isinstance(photos_row.get('done'), int) else None
+    videos_total = counts.get('videos') if isinstance(counts.get('videos'), int) else videos_row.get('total')
+    videos_done = videos_row.get('done') if isinstance(videos_row.get('done'), int) else (
+        len(state.get('reviewed_videos', [])) if isinstance(state.get('reviewed_videos'), list) else None
+    )
+    if runtime is not None and (photos_done is None or photos_total is None):
+        from platform_io import STATE_FILENAME
+        path = runtime / STATE_FILENAME
+        if not is_link(path) and path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding='utf-8'))
+                items = [i for i in data.get('items', []) if isinstance(i, dict) and not i.get('cleared')]
+                photos = [i for i in items if i.get('kind') == 'photo']
+                if photos_total is None:
+                    photos_total = len(photos)
+                if photos_done is None:
+                    photos_done = sum(
+                        1 for p in photos
+                        if p.get('recommendation') is not None or p.get('analysis_unavailable')
+                    )
+            except (OSError, ValueError, TypeError):
+                pass
+    summary = dict(
+        status=state.get('status'),
+        submitted_batches=int(state.get('submitted', 0) or 0),
+        current_batch=state.get('claimed') if state.get('claim') else None,
+        remaining=dict(state.get('remaining') or {}),
+    )
+    if isinstance(photos_total, int):
+        summary['photos_total'] = photos_total
+    if isinstance(photos_done, int):
+        summary['photos_reviewed'] = photos_done
+    if isinstance(videos_total, int):
+        summary['videos_total'] = videos_total
+    if isinstance(videos_done, int):
+        summary['videos_reviewed'] = videos_done
+    return summary
+
+
 def checkpoint_info(state, now=None):
     last = state.get('review_contact') or state.get('operation_at') or state.get('claimed_at') or state.get('updated')
     age = max(0, int((time.time() if now is None else now)-last)) if last else None
     owner = state.get('review_owner')
+    superseded = is_superseded(state)
+    owner_rel = 'superseded' if superseded else (('same' if owner==reviewer(state) else 'other') if owner else 'unknown')
+    epoch = state.get('owner_epoch')
+    if not isinstance(epoch, int) or epoch < 1:
+        epoch = 1 if (owner or state.get('takeovers')) else 0
     return dict(batch=state.get('claimed') if state.get('claim') else None,
                 submitted=state.get('submitted',0), requirement=(state.get('claim') or {}).get('requirement'),
-                contact_age_s=age, owner=('same' if owner==reviewer(state) else 'other') if owner else 'unknown',
+                contact_age_s=age, owner=owner_rel, owner_epoch=epoch,
+                superseded=superseded, has_saved_progress=has_saved_progress(state),
                 expired=age is not None and age>=LEASE_SECONDS)
 
 
-def authorize(state, takeover=False):
-    if state.get('status')=='ready' or not state.get('review_owner'):
-        return
+def _run_flag(state):
+    run = state.get('run')
+    if isinstance(run, str) and run.isascii() and run.isalnum():
+        return ' --run ' + run
+    return ''
+
+
+def takeover_payload(state, runtime=None):
+    run_flag = _run_flag(state)
+    resume_cmd = f'curate --menu 1{run_flag} --begin-first --take-over'
+    restart_cmd = f'curate --menu 1{run_flag} --begin-first --take-over --restart-fresh'
+    step_cmd = f'curation-step{run_flag} --begin --follow --take-over' if run_flag else None
+    action = dict(
+        type='confirm_takeover',
+        default_option='resume',
+        resume_command=resume_cmd,
+        restart_fresh_command=restart_cmd,
+    )
+    if step_cmd:
+        action['step_command'] = step_cmd
     info = checkpoint_info(state)
-    if info['owner']=='other':
-        if not (takeover and info['expired'] and reviewer(state)):
-            raise ValueError('另一对话持有本轮复核。先检查原对话，确认已停止且 15 分钟无联系后，用 curation-step --run RUN --begin --follow --take-over 接续。')
-        # A replacement must inspect the outstanding evidence again.
-        state.pop('begun', None)
-        state['review_owner'] = reviewer(state)
-        state['takeovers'] = state.get('takeovers', 0)+1
+    return dict(
+        status='takeover_required',
+        code='TAKEOVER_REQUIRED',
+        run=state.get('run'),
+        owner_epoch=info['owner_epoch'],
+        completed=False,
+        may_finish=False,
+        checkpoint=info,
+        saved_progress=saved_progress(state, runtime),
+        next_action=action,
+        instruction=(
+            'Another session owns this review with saved progress. '
+            'Ask the user once whether to take over and resume from saved progress (default) '
+            'or take over and restart AI analysis from scratch (manual keep/reject choices are preserved). '
+            'Takeover is immediate with --take-over; never ask the user to wait.'
+        ),
+    )
+
+
+def superseded_payload(state, *, busy=False):
+    info = checkpoint_info(state)
+    return dict(
+        status='owner_superseded',
+        code='OWNER_SUPERSEDED',
+        run=state.get('run'),
+        owner_epoch=info['owner_epoch'],
+        completed=False,
+        may_finish=False,
+        worker_busy=busy,
+        timed_out=False,
+        checkpoint=info,
+        next_action=dict(type='stop_superseded'),
+        instruction=(
+            'Another session has taken over this review. '
+            'Stop immediately without mutating state or submitting further batches.'
+        ),
+    )
+
+
+def _record_superseded(state, old_run, old_owner, new_owner=None):
+    entries = _superseded_entries(state)
+    entries = [
+        e for e in entries
+        if not (e.get('run') and reviewer({'run': e['run']}) == e.get('owner'))
+    ]
+    if old_owner and old_owner != new_owner:
+        item = dict(run=old_run or state.get('run'), owner=old_owner)
+        if item not in entries:
+            entries.append(item)
+    if entries:
+        state['superseded_owners'] = entries[-MAX_SUPERSEDED:]
+    else:
+        state.pop('superseded_owners', None)
+
+
+def authorize(state, takeover=False, *, runtime=None, allow_ready=True):
+    """Stateless ownership check with monotonic owner_epoch fencing (zero timers)."""
+    if not isinstance(state, dict) or not state:
+        return False
+    superseded = is_superseded(state)
+    if superseded and not takeover:
+        raise OwnerSuperseded(
+            '本轮复核已被另一会话接管，请立即停止当前会话的提交与状态修改。',
+            superseded_payload(state),
+        )
+    if allow_ready and state.get('status') == 'ready':
+        return False
+    owner = state.get('review_owner')
+    current = reviewer(state)
+    if not owner:
+        if superseded and takeover:
+            _record_superseded(state, state.get('run'), None, current)
+            state['owner_epoch'] = max(1, state.get('owner_epoch') or 1) + 1
+            state.pop('begun', None)
+            if current:
+                state['review_owner'] = current
+            state['takeovers'] = state.get('takeovers', 0) + 1
+            return True
+        if current:
+            state['review_owner'] = current
+            state['owner_epoch'] = max(1, state.get('owner_epoch') or 0)
+            return True
+        return False
+    if current and owner == current:
+        if not state.get('owner_epoch'):
+            state['owner_epoch'] = 1
+            return True
+        return False
+    # Rule A: zero saved progress / unstarted or scan-blocked run auto-recovers immediately.
+    if not has_saved_progress(state):
+        if current:
+            state['review_owner'] = current
+            state['owner_epoch'] = max(1, state.get('owner_epoch') or 0)
+        else:
+            state.pop('review_owner', None)
+        return True
+    # Rule B: different session with saved progress requires explicit --take-over (0s wait).
+    if not takeover:
+        raise TakeoverRequired(
+            '另一会话持有本轮已保存进度的复核。请向用户确认：默认使用 --take-over 接管并从已保存进度继续，或使用 --take-over --restart-fresh 从头重新分析（保留手动选择）。',
+            takeover_payload(state, runtime),
+        )
+    # Immediate monotonic epoch takeover; fence out previous owner.
+    _record_superseded(state, state.get('run'), owner, current)
+    state['owner_epoch'] = max(1, state.get('owner_epoch') or 1) + 1
+    state.pop('begun', None)
+    if current:
+        state['review_owner'] = current
+    else:
+        state.pop('review_owner', None)
+    state['takeovers'] = state.get('takeovers', 0) + 1
+    return True
 
 
 def contact(state, now):
     owner = reviewer(state)
     if owner:
         state['review_owner'] = owner
+        if not state.get('owner_epoch'):
+            state['owner_epoch'] = 1
     state['review_contact'] = now
 
 
@@ -121,6 +360,14 @@ def instruction(state, busy=False):
     elif status == 'blocked':
         reasons = [issue['code']] if issue else [k for k in REPAIRS if remaining.get(k)]
         action = dict(type='diagnose_blocker', reasons=reasons or ['WORKFLOW_BLOCKED'])
+        if issue:
+            run_id = state.get('run')
+            valid_run = isinstance(run_id, str) and run_id.isascii() and run_id.isalnum()
+            cmd = ('curate --menu 1 --run ' + run_id + ' --begin-first' if valid_run
+                   else 'curate --menu 1 --begin-first')
+            if checkpoint_info(state)['owner'] == 'other' and has_saved_progress(state):
+                cmd += ' --take-over'
+            action['command'] = cmd
     elif status in ('checking', 'ready'):
         action = dict(type='verify', command='open-curated')
     elif status == 'review':
@@ -184,7 +431,7 @@ def set_audio(runtime, enabled):
             journal.save(runtime / 'audio-preference.json', {'enabled': enabled})
 
 
-def follow(runtime, timeout=0, expected=None):
+def follow(runtime, timeout=0, expected=None, *, allow_takeover=False):
     """Read the receipt under the worker lock when idle. Never take over a running job."""
     deadline = time.monotonic() + timeout
     lock = runtime / 'curation.lock'
@@ -201,6 +448,8 @@ def follow(runtime, timeout=0, expected=None):
                 state = snapshot(runtime)
         else:
             state = snapshot(runtime)
+        if not allow_takeover and is_superseded(state):
+            return superseded_payload(state, busy=busy)
         run = state.get('run')
         if expected and run != expected:
             return dict(status='changed', completed=False, may_finish=False,

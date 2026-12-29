@@ -9,7 +9,7 @@ from platform_io import STATE_FILENAME, is_link, workspace_root
 DENIED = 'SCAN_ACCESS_DENIED'
 INCOMPLETE = 'SCAN_INCOMPLETE'
 EMPTY = 'NO_REVIEWABLE_MEDIA'
-OPERATIONS = ('list_directory', 'stat', 'inventory')
+OPERATIONS = ('list_directory', 'stat', 'read', 'inventory')
 SCOPES = ('root', 'subfolder', 'entry', 'unknown')
 
 
@@ -83,6 +83,8 @@ def describe(issue):
             'list a subfolder', '列出子文件夹的内容')
     elif op == 'stat':
         en, zh = 'read file information', '读取文件信息'
+    elif op == 'read':
+        en, zh = 'read a file', '读取文件内容'
     else:
         en, zh = 'finish reading the folder', '完整读取文件夹'
     number = info['errno']

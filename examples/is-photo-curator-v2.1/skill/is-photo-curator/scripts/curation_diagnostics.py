@@ -410,7 +410,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
     info = checkpoint_info(state,now)
     summary.update(auto_steps=sum(r.get('command')=='auto_step' and r.get('outcome')=='started' for r in events),
                    contact_age_s=info['contact_age_s'], owner_known=bool(state.get('review_owner')),
-                   lease_expired=info['expired'], takeovers=state.get('takeovers') if number(state.get('takeovers')) else 0,
+                   owner_epoch=info['owner_epoch'], takeovers=state.get('takeovers') if number(state.get('takeovers')) else 0,
                    last_commit_age_s=max(0,int(now-state['submitted_at'])) if state.get('submitted_at') else None,
                    overlap_s=round((state.get('media_overlap') or {}).get('seconds',0),3),
                    host_ms={k:sum(r[k] for r in agent if k in r) if any(k in r for r in agent) else None

@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -217,7 +218,61 @@ UPGRADE_WAIT = ('选片台服务仍在运行，版本不同或暂时无法核实
                 '仅关闭网页不会停止后台服务。')
 
 
-def service_url(runtime, expected_revision=None):
+def _can_list_root(root):
+    """O(1) preflight check for root directory listing permission."""
+    try:
+        with os.scandir(root):
+            return None
+    except OSError as exc:
+        return scan_issue.problem('list_directory', 'root', exc.errno)
+
+
+def _record_preflight_scan_failure(runtime, issue):
+    """Persist a privacy-safe preflight scan_issue without spawning app_v2.py or touching scan-v5.json."""
+    clean_issue = scan_issue.clean(issue)
+    if not clean_issue or not runtime.is_dir():
+        return
+    try:
+        with file_lock(runtime / 'curation.lock'):
+            prior = control.snapshot(runtime)
+            if not prior:
+                prior = dict(
+                    run=secrets.token_hex(12),
+                    started=time.time(),
+                    scope='all',
+                    desk='unified',
+                    audio=control.audio_enabled(runtime),
+                    counts={},
+                    rows={},
+                    folder=workspace_root(runtime).name,
+                )
+            if prior.get('status') == 'ready':
+                prior['scan_after_ready'] = True
+                prior.pop('review_owner', None)
+            if not control.has_saved_progress(prior):
+                prior.pop('review_owner', None)
+            prior.pop('verification', None)
+            prior.setdefault('rows', {})
+            prior['rows']['scan'] = dict(label='检查素材', done=None, total=None, status='error', note='', failed=1)
+            prior.update(status='blocked', scan_issue=clean_issue, updated=time.time(), review_schema=2)
+            if os.environ.get('PC_SKILL_REVISION'):
+                prior['skill_revision'] = os.environ['PC_SKILL_REVISION']
+            if os.environ.get('PC_RUNTIME_SHA256'):
+                prior['runtime_sha256'] = os.environ['PC_RUNTIME_SHA256']
+            journal.save(runtime / 'curation-progress.json', prior)
+            try:
+                diagnostics.append(
+                    runtime, prior, phase='scan', outcome='error',
+                    scan_code=clean_issue['code'], operation=clean_issue['operation'],
+                    scope=clean_issue['scope'], errno=clean_issue['errno'],
+                )
+            except OSError:
+                pass
+    except (BlockingIOError, OSError, ValueError):
+        pass
+
+
+def _service_health(runtime, expected_revision=None):
     try:
         url = service_address(runtime)
         with urllib.request.urlopen(url + 'health', timeout=0.5) as response:
@@ -226,10 +281,14 @@ def service_url(runtime, expected_revision=None):
                 expected = expected_revision or revision()
                 if health.get('revision') != expected or (runtime / 'package.revision').read_text() != expected:
                     raise RuntimeError(UPGRADE_WAIT)
-                return url
+                return url, health
     except (OSError, ValueError, urllib.error.URLError):
         pass
-    return None
+    return None, None
+
+
+def service_url(runtime, expected_revision=None):
+    return _service_health(runtime, expected_revision)[0]
 
 
 def actual_revision(runtime):
@@ -261,21 +320,25 @@ def build_status(runtime):
 
 
 def active_review(state):
-    return (state.get('review_owner') and
-            (state.get('status') in ('review', 'checking') or state.get('claim')) and
-            not control.checkpoint_info(state)['expired'])
+    if os.environ.get('PC_TAKE_OVER') == '1':
+        return False
+    info = control.checkpoint_info(state)
+    if info['owner'] == 'same':
+        return False
+    return bool(state.get('review_owner') and control.has_saved_progress(state)
+                and (state.get('status') in ('review', 'checking') or state.get('claim')))
 
 
-def idle_upgrade(runtime):
+def idle_upgrade(runtime, *, allow_unreadable_server=False):
     # The service checks an instance-specific request between requests, with
     # no running handlers. Never kill a process or trust a PID from disk.
     state = control.snapshot(runtime)
-    if active_review(state):
-        raise RuntimeError(UPGRADE_WAIT)
     requested = False
     try:
         with urllib.request.urlopen(service_address(runtime)+'health',timeout=1) as response:
             health = json.load(response)
+        if not allow_unreadable_server and health.get('root_readable') is not False and active_review(state):
+            raise RuntimeError(UPGRADE_WAIT)
         key = health.get('upgrade_key')
         if (not isinstance(key,str) or not key.isalnum() or health.get('workspace')!=str(workspace_root(runtime))
                 or health.get('protocol')!=APP_PROTOCOL):
@@ -404,20 +467,38 @@ def startup(runtime, fresh):
 
 
 def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None):
+    root = workspace_root(runtime)
     with startup(runtime, fresh):
         version = revision()
+        unreadable_server = False
         try:
-            url = None if fresh else service_url(runtime, version)
+            if fresh:
+                url, health = None, None
+            else:
+                url, health = _service_health(runtime, version)
             if url and actual_revision(runtime)!=version:
                 raise RuntimeError(UPGRADE_WAIT)
-        except RuntimeError:
+            if url and health.get('root_readable') is not True:
+                root_problem = _can_list_root(root)
+                if root_problem is not None:
+                    _record_preflight_scan_failure(runtime, root_problem)
+                    raise scan_issue.Failure(root_problem)
+                unreadable_server = True
+                raise RuntimeError(UPGRADE_WAIT)
+        except RuntimeError as error:
+            if isinstance(error, scan_issue.Failure):
+                raise
             try:
                 with file_lock(runtime/'curation.lock'), file_lock(runtime/'media-warm.lock'):
-                    idle_upgrade(runtime)
+                    idle_upgrade(runtime, allow_unreadable_server=unreadable_server)
                 url = None
-            except BlockingIOError as error:
-                raise RuntimeError(UPGRADE_WAIT) from error
+            except BlockingIOError as lock_error:
+                raise RuntimeError(UPGRADE_WAIT) from lock_error
         if not url:
+            root_problem = _can_list_root(root)
+            if root_problem is not None:
+                _record_preflight_scan_failure(runtime, root_problem)
+                raise scan_issue.Failure(root_problem)
             try:
                 writers = () if fresh else ('curation', 'media-warm', 'operation')
                 with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'), fresh_review.locks(runtime, writers):
@@ -519,9 +600,10 @@ def curation(runtime, *args, begin_first=False, fresh=None):
 
 def advance(runtime, run, *, begin=False, follow=False, no_open=False, timeout=60, command='curation-step'):
     # Release each polling window without dropping the run binding or taking the writer lock.
+    allow_takeover = bool(command == 'curation-step' and begin and os.environ.get('PC_TAKE_OVER') == '1')
     while True:
         started = time.monotonic()
-        report = control.follow(runtime, timeout, run)
+        report = control.follow(runtime, timeout, run, allow_takeover=allow_takeover)
         if not report.get('timed_out'):
             break
         diagnostics.command(runtime, 'poll', started, 2, expected=run,
@@ -531,6 +613,25 @@ def advance(runtime, run, *, begin=False, follow=False, no_open=False, timeout=6
             return 2  # Nonterminal. No batch claimed.
         print('REVIEW_PENDING ' + run + ' Still waiting. Keep following this process.',
               file=sys.stderr, flush=True)
+    if report.get('status') == 'owner_superseded':
+        print(json.dumps(report, ensure_ascii=False), flush=True)
+        return 1 if command == 'curation-step' else 0
+    if command == 'curation-step' and begin and not report.get('worker_busy') and report['status'] == 'blocked' and report.get('scan_issue'):
+        owner_rel = (report.get('checkpoint') or {}).get('owner')
+        saved = bool((report.get('checkpoint') or {}).get('has_saved_progress'))
+        if os.environ.get('PC_TAKE_OVER') == '1' or owner_rel in ('same', 'unknown') or not saved:
+            start(runtime, False, ensure_scan=False, quiet=True)
+            flags = ['--scope', 'all', '--desk', 'unified', '--resume', '--run', run]
+            if report.get('audio') is False:
+                flags.append('--visual-only')
+            if no_open:
+                flags.append('--no-open')
+            os.environ['PC_SHARE_WORKBENCH_URL'] = '1'
+            return curation(runtime, 'curate', *flags, begin_first=True)
+        raise control.TakeoverRequired(
+            '另一会话持有本轮已保存进度的复核。请向用户确认：默认使用 --take-over 接管并从已保存进度继续，或使用 --take-over --restart-fresh 从头重新分析（保留手动选择）。',
+            control.takeover_payload(control.snapshot(runtime), runtime),
+        )
     if command == 'curation-step' and report.get('scope') != 'photos' and not report.get('worker_busy') and report['status'] in ('review','checking','ready'):
         start(runtime, False, ensure_scan=False, quiet=True)
         flags = ['--no-open'] if no_open else []
@@ -631,6 +732,7 @@ def main():
     prepare.add_argument('--begin-first', action='store_true', help='Stay attached through preparation and begin the first review batch')
     prepare.add_argument('--run',help='Expected run for recovery')
     prepare.add_argument('--take-over',action='store_true')
+    prepare.add_argument('--restart-fresh',action='store_true', help='Opt-in: restart AI analysis from item 1 on takeover while preserving manual choices')
     prepare.add_argument('--fresh-request', help='Redeem one confirmed Help request in a new chat')
     prepare.add_argument('--menu', choices=MENU, help='1 = smart folder review')
     prepare.add_argument('--scope', choices=('all',))
@@ -709,11 +811,12 @@ def main():
     os.environ.pop('PC_TAKE_OVER', None)
     os.environ.pop('PC_FRESH_START', None)
     if getattr(args, 'fresh_request', None) is not None and (
-            not args.fresh_request or args.menu != '1' or args.take_over or args.run or args.visual_only):
+            not args.fresh_request or args.menu != '1' or args.take_over or args.run or args.visual_only
+            or getattr(args, 'restart_fresh', False)):
         parser.error('--fresh-request requires --menu 1 and cannot resume, transfer or change scope')
+    if getattr(args, 'restart_fresh', False) and not getattr(args, 'take_over', False):
+        parser.error('--restart-fresh requires --take-over')
     if getattr(args,'take_over',False):
-        if args.command=='curate' and not args.run:
-            parser.error('--take-over requires --run')
         if args.command=='curation-step' and not args.begin:
             parser.error('--take-over requires --begin')
         os.environ['PC_TAKE_OVER']='1'
@@ -824,6 +927,11 @@ def main():
                 raise RuntimeError(UPGRADE_WAIT)
             if args.command in ('curation-begin', 'curation-submit'):
                 current = control.snapshot(runtime)
+                if control.is_superseded(current):
+                    raise control.OwnerSuperseded(
+                        '本轮复核已被另一会话接管，请立即停止当前会话的提交与状态修改。',
+                        control.superseded_payload(current),
+                    )
                 if current.get('run') != args.run:
                     print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                           next_action=dict(type='check_workspace'))))
@@ -871,15 +979,28 @@ def main():
             start(runtime,False,ensure_scan=False,quiet=True)
             with file_lock(runtime/'curation.lock'):
                 prior = control.snapshot(runtime)
-                control.authorize(prior)
+                control.authorize(prior, runtime=runtime)
                 issue = scan_issue.current(runtime, prior)
-                if issue:
+                if issue and args.command != 'scan':
                     raise scan_issue.Failure(issue)
                 if prior.get('status') in ('preparing', 'paused'):
                     raise ValueError('请先用选项 1 接续本轮筛选。')
                 if prior.get('runtime_sha256') not in (None,revision()):
                     raise RuntimeError(UPGRADE_WAIT)
                 result = dispatch(args,runtime,guarded=True)
+                if result == 0 and args.command == 'scan' and (issue or prior.get('scan_issue')):
+                    prior['last_scan_issue'] = scan_issue.clean(issue or prior.get('scan_issue'))
+                    prior.pop('scan_issue', None)
+                    after_ready = bool(prior.pop('scan_after_ready', False))
+                    prior.setdefault('rows', {})['scan'] = dict(label='检查素材', done=None, total=None, status='ready', note='', failed=0)
+                    if prior.get('claim'):
+                        prior['status'] = 'review'
+                    elif after_ready:
+                        prior['status'] = 'checking'
+                    else:
+                        prior['status'] = 'paused'
+                        prior['resume_preparation'] = True
+                    journal.save(runtime / 'curation-progress.json', prior)
                 # A helper can write between claims, including after local finish.
                 external = result == 0 and judgment and isinstance(prior.get('usage_record'), dict)
                 renew = result == 0 and prior.get('status') == 'review' and prior.get('claim')
@@ -901,6 +1022,15 @@ def main():
         else:
             result = dispatch(args, runtime)
         return result
+    except control.OwnershipError as error:
+        print(json.dumps(error.payload, ensure_ascii=False))
+        print(str(error), file=sys.stderr)
+        return 1
+    except scan_issue.Failure as error:
+        if runtime is not None:
+            print(json.dumps(control.follow(runtime), ensure_ascii=False))
+        print(str(error), file=sys.stderr)
+        return 1
     except (OSError, ValueError, RuntimeError) as error:
         mismatch = str(error) == UPGRADE_WAIT
         message = str(error)
@@ -941,6 +1071,8 @@ def dispatch(args, runtime, guarded=False):
             args.begin_first = True
             if not fresh:
                 flags.append('--resume')
+            if getattr(args, 'restart_fresh', False):
+                flags.append('--restart-fresh')
             if args.run:
                 flags.extend(['--run',args.run])
         for flag in ('no_open', 'visual_only', 'pause'):

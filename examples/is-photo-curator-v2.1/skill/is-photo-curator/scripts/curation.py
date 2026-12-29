@@ -196,6 +196,8 @@ def record_scan_failure(s, issue):
     if s.get('status') == 'ready':
         s['scan_after_ready'] = True
         s.pop('review_owner', None)
+    if not control.has_saved_progress(s):
+        s.pop('review_owner', None)
     s.pop('verification', None)
     s.setdefault('rows', {})
     s.update(status='blocked', scan_issue=scan_issue.clean(issue))
@@ -244,16 +246,21 @@ def _recover_check_page(state, data):
 def inspect(s, final=False):
     """Recompute each requirement from persisted evidence, never from elapsed time."""
     data = journal.load(vr.PHOTO_STATE) if vr.PHOTO_STATE.is_file() else {}
+    if data and data.get('errors'):
+        legacy_issue = scan_issue.legacy(data, workspace_root(HERE))
+        if legacy_issue:
+            raise scan_issue.Failure(legacy_issue)
     if data and (data['status'] not in vr.EDITABLE or data.get('errors') or data.get('current_round')):
         raise ValueError('请先处理未完成的整理或扫描错误。')
     _recover_check_page(s, data)
-    if final and s.get('fresh_build'):
+    if final and data:
         files, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
         if errors:
             raise scan_issue.Failure(errors[0])
-        if ({str(p) for _, p in files} != {i['path'] for i in data['items']}
-                or not all(vr.source_current(i) for i in data['items'])):
-            raise ValueError('素材清单已改变，请用选项 1 核对本轮进度。')
+        if s.get('fresh_build'):
+            if ({str(p) for _, p in files} != {i['path'] for i in data['items']}
+                    or not all(vr.source_current(i) for i in data['items'])):
+                raise ValueError('素材清单已改变，请用选项 1 核对本轮进度。')
     view = vr.read()
     if not data and (view.get('status')!='review' or view.get('round')):
         raise ValueError('无法读取本轮选片记录。')
@@ -892,7 +899,9 @@ def resume_review(s, no_open):
             # within this run or accept a submission from the old sheet.
             # Re-preparation during the same run keeps measured history and closes
             # any explicit pause when the first new scan report is published.
-            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round', 'review_owner', 'review_contact', 'last_receipt', 'takeovers', 'usage_record'):
+            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round',
+                        'review_owner', 'review_contact', 'owner_epoch', 'superseded_owners',
+                        'last_receipt', 'takeovers', 'usage_record'):
                 if key in prior:
                     s[key] = prior[key]
     if is_link(vr.PHOTO_STATE) or is_link(vr.STATE) or (vr.PHOTO_STATE.exists() and vr.STATE.exists()):
@@ -962,6 +971,8 @@ def resume_review(s, no_open):
             candidate.pop(key,None)
     if candidate.get('status')=='review' and control.reviewer(candidate):
         candidate['review_owner'] = control.reviewer(candidate)
+        if not candidate.get('owner_epoch'):
+            candidate['owner_epoch'] = 1
     if not no_open:
         candidate['revealed'] = not live_progress(candidate)
     publish(candidate)
@@ -1073,9 +1084,61 @@ def measured_submission(state, batch, paid, direct=False):
         raise ValueError('Review was counted. Check the outstanding batch before retrying.') from None
 
 
+def _restart_fresh_ai_state(prior):
+    """Reset AI judgments for --take-over --restart-fresh while preserving manual keep/reject choices."""
+    import review_help
+    with operations.exclusive(HERE, wait=True):
+        if vr.PHOTO_STATE.is_file():
+            data = journal.load(vr.PHOTO_STATE)
+            if data.get('current_round') or data['status'] not in (*vr.EDITABLE, 'scanning'):
+                raise ValueError('请先完成上一轮整理或还原。')
+            if data['status'] in vr.EDITABLE and not data.get('errors'):
+                for item in data.get('items', []):
+                    if item.get('cleared') or item.get('kind') != 'photo':
+                        continue
+                    if not (item.get('user_modified') or item.get('user_hold')):
+                        item['selection'] = True
+                    for key in ('priority', 'analysis_unavailable', 'observations',
+                                'first_live_review', 'live_sound_keep', 'live_sound_advice'):
+                        item.pop(key, None)
+                    item.update(recommendation=None, reason='尚未由 AI 查看画面')
+                for key in ('visually_reviewed', 'manual_groups', 'scene_coherence',
+                            'scene_separations', 'bursts', 'review_strength'):
+                    data.pop(key, None)
+                data.update(analysis_complete=False, groups=data.get('candidate_groups', []))
+                review = data.get('video_review')
+                if isinstance(review, dict):
+                    review['reviewed'] = False
+                    review.pop('excerpts', None)
+                    review['revision'] = review.get('revision', 0) + 1
+                    for item in review.get('items', []):
+                        if review_help.protect(item):
+                            continue
+                        for key in ('visual_review', 'discovery', 'take_comparison'):
+                            item.pop(key, None)
+                        if item.get('segment_plan'):
+                            item['segments'] = vr.video_segments.local_segments(item['segment_plan'])
+                        for path in (context._index_note(item), context._voice_path(item)):
+                            if context._safe(path).exists():
+                                context._write(path, {})
+                for path in (events.PLAN, events.PROGRESS, context._live_notes()):
+                    if context._safe(path).exists():
+                        context._write(path, {})
+                context._write(vr.PHOTO_STATE, data)
+    old_epoch = max(1, prior.get('owner_epoch') or 1) if prior else 1
+    meta = dict(
+        owner_epoch=old_epoch,
+        superseded_owners=list(prior.get('superseded_owners', [])) if isinstance(prior.get('superseded_owners'), list) else [],
+        takeovers=prior.get('takeovers', 0) if prior else 0,
+    )
+    if prior and prior.get('last_scan_issue'):
+        meta['last_scan_issue'] = prior['last_scan_issue']
+    return meta
+
+
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unified', working=None,
         review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None,
-        begin=False, begin_next=False, codex=False, allow_api_cost=False, openai_api=False):
+        begin=False, begin_next=False, codex=False, allow_api_cost=False, openai_api=False, restart_fresh=False):
     measured = codex or openai_api
     if (measured or allow_api_cost) and (codex == openai_api or (openai_api and not allow_api_cost)
                                        or command != 'curation-submit' or decisions is not None):
@@ -1084,6 +1147,8 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
         raise ValueError('请使用 curation-status --working 指定当前批次。')
     if (begin and command!='curation-step') or (begin_next and command!='curation-submit'):
         raise ValueError('参数与当前命令不匹配。')
+    if restart_fresh and (command != 'curate' or os.environ.get('PC_TAKE_OVER') != '1'):
+        raise ValueError('--restart-fresh requires curate with --take-over.')
     acquired = False
     accepted = None
     grant = os.environ.pop('PC_FRESH_START', None)
@@ -1099,10 +1164,17 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                 if command != 'curate' or resume or expected:
                     raise ValueError(fresh_review.CHANGED)
                 return locked_run(command, scope, audio, no_open, pause, fresh=json.loads(grant))
+            takeover = ((command == 'curation-step' and begin) or command == 'curate') and os.environ.get('PC_TAKE_OVER') == '1'
+            if not takeover and control.is_superseded(prior):
+                raise control.OwnerSuperseded(
+                    '本轮复核已被另一会话接管，请立即停止当前会话的提交与状态修改。',
+                    control.superseded_payload(prior),
+                )
             if prior.get('clearing'):
                 if command != 'curate' or not resume or (expected and expected != prior['run']):
                     raise ValueError('请先用选项 1 接续本轮从头分析。')
-                control.authorize(prior, expected and os.environ.get('PC_TAKE_OVER') == '1')
+                if control.authorize(prior, takeover, runtime=HERE):
+                    context._write(STATE, prior)
                 fresh_review.begin(HERE, None, prior, publish)
             if expected and expected!=prior.get('run'):
                 print(json.dumps(dict(status='changed', completed=False, may_finish=False,
@@ -1121,10 +1193,20 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
             if command!='curate' and prior.get('runtime_sha256') not in (None, os.environ.get('PC_RUNTIME_SHA256')) and os.environ.get('PC_RUNTIME_SHA256'):
                 raise ValueError('工作台版本已变更，请用选项 1 验证本轮进度。')
             if command in ('curate','curation-step','curation-begin','curation-submit','open-curated') or working:
-                control.authorize(prior, ((command=='curation-step' and begin) or (command=='curate' and expected))
-                                  and os.environ.get('PC_TAKE_OVER')=='1')
-                if command=='curate' and prior.get('takeovers') and os.environ.get('PC_TAKE_OVER')=='1':
-                    context._write(STATE,prior)
+                changed = control.authorize(
+                    prior,
+                    takeover,
+                    runtime=HERE,
+                    allow_ready=(command == 'curate'),
+                )
+                if changed and prior:
+                    context._write(STATE, prior)
+            if restart_fresh and command == 'curate':
+                if prior.get('pipeline'):
+                    join_media(prior)
+                restart_meta = _restart_fresh_ai_state(prior)
+                return locked_run(command, scope, audio, no_open, pause, desk, working, review_step, focus,
+                                  criterion, resume=False, accepted=accepted, restart_meta=restart_meta)
             if prior.get('pipeline') and command=='curate' and not requested(prior):
                 if (prior.get('status')=='review' and prior.get('scope')=='all' and prior.get('audio')==audio
                         and prior.get('runtime_sha256')==os.environ.get('PC_RUNTIME_SHA256')
@@ -1278,7 +1360,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
         return 0
 
 
-def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,review_step=None,focus=None,criterion=None,resume=False,accepted=None,fresh=None):
+def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,review_step=None,focus=None,criterion=None,resume=False,accepted=None,fresh=None,restart_meta=None):
     before_scan = None
     if command=='curate':
         now=time.time()
@@ -1290,10 +1372,19 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
         s=dict(run=secrets.token_hex(12), scope='all', desk=desk, audio=audio, status='preparing',
                started=now, rows={}, counts={}, folder=root.name,
                skill_revision=os.environ.get('PC_SKILL_REVISION'))
+        if restart_meta:
+            s['owner_epoch'] = restart_meta['owner_epoch']
+            if restart_meta.get('superseded_owners'):
+                s['superseded_owners'] = restart_meta['superseded_owners']
+            if restart_meta.get('takeovers'):
+                s['takeovers'] = restart_meta['takeovers']
+            if restart_meta.get('last_scan_issue'):
+                s['last_scan_issue'] = restart_meta['last_scan_issue']
         review_usage.begin(s)
         step(s,'scan',0,0,'running')
         if fresh:
             s['review_owner'] = control.reviewer(s)
+            s['owner_epoch'] = 1
             fresh_review.begin(HERE, fresh, s, publish)
         with operations.exclusive(HERE, wait=True):
             if resume:
@@ -1315,6 +1406,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                     raise ValueError('请先完成上一轮整理或还原。')
             if control.reviewer(s):
                 s['review_owner'] = control.reviewer(s)
+                if not s.get('owner_epoch'):
+                    s['owner_epoch'] = 1
             publish(s)
             announce_workbench(s)
             diagnostics.command(HERE,'curate',time.monotonic(),None,expected=s['run'])
@@ -1432,6 +1525,7 @@ if __name__=='__main__':
     parser.add_argument('--openai-api', action='store_true')
     parser.add_argument('--allow-api-cost', action='store_true')
     parser.add_argument('--resume',action='store_true')
+    parser.add_argument('--restart-fresh',action='store_true')
     parser.add_argument('--review-step')
     parser.add_argument('--focus',nargs='+')
     parser.add_argument('--criterion')
@@ -1442,7 +1536,11 @@ if __name__=='__main__':
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
                      args.review_step,args.focus,args.criterion,args.resume,args.run,args.batch,args.decisions,
-                     args.begin,args.begin_next,args.codex,args.allow_api_cost,args.openai_api))
+                     args.begin,args.begin_next,args.codex,args.allow_api_cost,args.openai_api,args.restart_fresh))
+    except control.OwnershipError as exc:
+        print(json.dumps(exc.payload, ensure_ascii=False))
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
     except scan_issue.Failure as exc:
         print(json.dumps(control.follow(HERE), ensure_ascii=False))
         print(str(exc), file=sys.stderr)
