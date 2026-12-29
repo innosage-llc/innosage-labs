@@ -97,13 +97,25 @@ struct API {
     func allowing(_ terms: Budget?) throws -> API {
         guard endpoint.mode == .live else { return self }
         guard let terms else { throw Failure.missingBudget }
-        try terms.validate()
+        try terms.validate(hosted: endpoint.hosted)
         var approved = self
         approved.permission = terms
         return approved
     }
 
+    func checkServiceRoute(_ path: String, method: String, body: (any Encodable)?) throws {
+        // Refuse hosted credential/funding mutations before encoding or transport,
+        // regardless of cached service status or caller.
+        if endpoint.hosted {
+            guard path != "/v3/credentials", path != "/v3/funding",
+                  !(body is Credential), !(body is FundingSelection),
+                  path != "/v3/service" || (method == "GET" && body == nil)
+            else { throw Failure.unsafe }
+        }
+    }
+
     func send(_ path: String, method: String = "GET", body: (any Encodable)? = nil) async throws -> Data {
+        try checkServiceRoute(path, method: method, body: body)
         let base = try endpoint.checkedURL()
         let v3 = ["/v3/invite/claim", "/v3/service", "/v3/credentials", "/v3/funding"]
         guard path.hasPrefix("/v1/") || path.hasPrefix("/v2/") || v3.contains(path), !path.contains(".."), !path.contains("//"),
@@ -174,7 +186,7 @@ struct API {
     func budget() async throws -> Budget {
         do {
             let limits = try Wire.decode(Budget.self, await send("/v2/budget"))
-            try limits.validate()
+            try limits.validate(hosted: endpoint.hosted)
             return limits
         } catch Failure.http(404) {
             throw Failure.missingBudget

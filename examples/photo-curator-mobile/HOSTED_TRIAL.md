@@ -15,9 +15,9 @@ See #398 and #407–#411.
    with the named reviewed service. No Mac, terminal or router setup.
    The app needs a fixed explicit reviewed build input for the staging origin;
    an unconfigured build does not fake a connection.
-3. Optional **AI service** settings: InnoSage trial credits or your own OpenAI
-   project key. Optional **Use my own server** at setup keeps QR/TLS pin and
-   owner-enabled BYOK. Do not send API keys/checks to Slack, support or source.
+3. **AI service** shows InnoSage-funded OpenAI and its limits. No key is
+   required or accepted on InnoSage hosting. Optional **Use my own server**
+   keeps QR/TLS pin and owner-enabled BYOK. Do not send keys to support.
 4. **Curate Last Weekend** → choose only a few local copies you are comfortable
    processing → preview the exact data, service and maximum cost → consent.
    Compare the suggested group/picks, replace one, share an original locally.
@@ -114,7 +114,7 @@ service verification remain separate operational evidence.
   requires underlying at-rest encryption and privacy controls (do not claim
   database-level encryption). Check actual active Docker disk location and
   protection separately. Client stores only the opaque device bearer in
-  Keychain; default trial or supplied BYOK stays in the correct worker vault,
+  Keychain; managed project credentials stay in the approved worker mount,
   never gateway/proxy logs. No provider key or tester invite is created until
   the separate exact cohort/funding approval.
 - Independently verify the private canonical backend, unattended app-only
@@ -137,16 +137,18 @@ no tools, 8,192 output limit and store=false. Conservative worst case
 1,050,000 input tokens at $0.50/M (long 12h cache write) plus 8,192 output at
 $0.75/M = $0.531144; reserve $0.54 before each dispatch. The proposed hard
 app-side lifetime/review partition is $1.10 per tenant (three = $3.30,
-two worst-case reservations per tenant, not a promised count of actual
-cheap turns). No silent retry, fallback, replenishment or budget reset.
+no more than two actual turns in one admitted review, even when the
+first turn is inexpensive). No silent retry, fallback, replenishment or budget reset.
 Actual provider charges, taxes and regional premiums can differ from a local
 estimate; verify Standard terms and preserve unexpected observed overages and
 hold further work, not clip amounts to a cap. Gateway admission checks
 fresh private state for all three workers and blocks new paid requests while
 a provider turn, uncertain dispatch, crash marker or metering anomaly is
 unresolved; safe local/edit/read/delete/revoke functions remain available.
-No automatic cohort reset or unknown-provider retry. BYOK uses the user's own project,
-the same conservative local limit, and never falls back to company credits.
+No automatic cohort reset or unknown-provider retry. A separate synthetic slot at
+$1.10 plus three later tester slots at $1.10 yields a $4.40 app-side ceiling across
+these four partitions, not a provider invoice guarantee. Neither stage is activated
+by source approval. Hosted delegated user-account authorization is future work.
 
 ## Qualification and handoff
 
@@ -185,7 +187,7 @@ the same conservative local limit, and never falls back to company credits.
    original four files so TestFlight can re-check historical authorization.
    Do not use an actual tester's
    invite or a prior/lost claim; no blind retry. Only six generated local
-   Sunny Park samples, no personal media, audio off, one review, meaningfully
+   Sunny Park still photos (no Live Photos or videos), no personal media, audio off, one review, meaningfully
    verified coverage/real usage, requested evidence, objective quality
    check, human override and export, originals unchanged, job/pair removal.
    Record measured vs reserved cost, actual model/effort, limitations and

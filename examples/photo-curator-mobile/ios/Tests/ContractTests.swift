@@ -43,18 +43,67 @@ final class ContractTests: XCTestCase {
         if Endpoint.hostedOrigin == nil {
             XCTAssertThrowsError(try Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live).checkedURL())
         }
-        let status = try Wire.decode(ServiceStatus.self, Data(#"{"funding":"trial","ready":true,"supportsBYOK":true,"provider":"OpenAI"}"#.utf8))
+        let status = try Wire.decode(ServiceStatus.self, Data(#"{"funding":"trial","ready":true,"supportsBYOK":false,"provider":"OpenAI"}"#.utf8))
         XCTAssertNoThrow(try status.validate(hosted: true))
         XCTAssertThrowsError(try status.validate(hosted: false))
-        XCTAssertThrowsError(try ServiceStatus(funding: .trial, ready: true, supportsBYOK: false, provider: "OpenAI").validate(hosted: true))
-        XCTAssertThrowsError(try ServiceStatus(funding: .disabled, ready: false, supportsBYOK: false, provider: "OpenAI").validate(hosted: true))
+        XCTAssertNoThrow(try ServiceStatus(funding: .trial, ready: false, supportsBYOK: false, provider: "OpenAI").validate(hosted: true))
+        XCTAssertNoThrow(try ServiceStatus(funding: .disabled, ready: false, supportsBYOK: false, provider: "OpenAI").validate(hosted: true))
+        for funding in [Funding.trial, .disabled, .owner, .byok] {
+            XCTAssertThrowsError(try ServiceStatus(funding: funding, ready: false, supportsBYOK: true, provider: "OpenAI").validate(hosted: true))
+        }
+        for funding in [Funding.owner, .byok] {
+            XCTAssertThrowsError(try ServiceStatus(funding: funding, ready: true, supportsBYOK: false, provider: "OpenAI").validate(hosted: true))
+            XCTAssertNoThrow(try ServiceStatus(funding: funding, ready: true, supportsBYOK: true, provider: "OpenAI").validate(hosted: false))
+        }
+        XCTAssertThrowsError(try ServiceStatus(funding: .trial, ready: true, supportsBYOK: false, provider: "other").validate(hosted: true))
+        // Test only a pure local request-admission guard; never make a hosted request.
+        // A denied mutation cannot reach transport even in a hosted-configured build.
+        let endpoint = Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live)
+        let api = API(endpoint: endpoint, token: "synthetic")
+        let selfHost = API(endpoint: Endpoint(origin: "https://10.0.0.1:8743", pin: String(repeating: "a", count: 64), mode: .live), token: "synthetic")
+        let forbidden: [(String, String, (any Encodable)?)] = [
+            ("/v3/credentials", "POST", Credential(key: "sk-synthetic") as any Encodable),
+            ("/v3/credentials", "DELETE", nil),
+            ("/v3/funding", "POST", FundingSelection(funding: .trial)),
+            ("/v3/service", "POST", nil),
+            ("/v1/jobs", "POST", Credential(key: "sk-synthetic"))
+        ]
+        for (path, method, body) in forbidden {
+            XCTAssertThrowsError(try api.checkServiceRoute(path, method: method, body: body))
+            XCTAssertNoThrow(try selfHost.checkServiceRoute(path, method: method, body: body))
+        }
+        // Read-only status and lifecycle requests must survive disabled AI.
+        for (path, method) in [("/v3/service", "GET"), ("/v1/device", "DELETE"), ("/v1/jobs/test", "DELETE")] {
+            XCTAssertNoThrow(try api.checkServiceRoute(path, method: method, body: nil))
+        }
         XCTAssertTrue(Wire.ownKey("sk-" + String(repeating: "_", count: 512)))
         XCTAssertTrue(Wire.ownKey("sk-Az0-_123"))
         for invalid in ["sk-1234567", "sk-1234567.", "sk-" + String(repeating: "a", count: 513), "sk-１２３４５６７８", "abcd1234"] {
             XCTAssertFalse(Wire.ownKey(invalid))
         }
         XCTAssertThrowsError(try Wire.decode(ServiceStatus.self, Data(#"{"funding":"trial","ready":true,"supportsBYOK":true,"provider":"OpenAI","key":"unexpected"}"#.utf8)))
-        XCTAssertThrowsError(try ServiceStatus(funding: .disabled, ready: true, supportsBYOK: true, provider: "OpenAI").validate(hosted: true))
+        XCTAssertThrowsError(try ServiceStatus(funding: .disabled, ready: true, supportsBYOK: false, provider: "OpenAI").validate(hosted: true))
+        XCTAssertThrowsError(try Wire.decode(ServiceStatus.self, Data(#"{"funding":"trial","ready":true,"provider":"OpenAI"}"#.utf8)))
+        for remaining in [0, 53, 54, 110] {
+            let exact = Budget(jobCents: 110, totalCents: 110, remainingCents: remaining, holdCents: 54)
+            XCTAssertNoThrow(try exact.validate(hosted: true))
+            XCTAssertEqual(exact.canBegin, remaining >= 54)
+            XCTAssertNoThrow(try api.allowing(exact))
+        }
+        for invalid in [
+            Budget(jobCents: 100, totalCents: 110, remainingCents: 100, holdCents: 54),
+            Budget(jobCents: 110, totalCents: 120, remainingCents: 110, holdCents: 54),
+            Budget(jobCents: 120, totalCents: 120, remainingCents: 110, holdCents: 54),
+        ] {
+            XCTAssertThrowsError(try invalid.validate(hosted: true))
+            XCTAssertThrowsError(try api.allowing(invalid))
+            XCTAssertNoThrow(try selfHost.allowing(invalid))
+        }
+        let hostedLimit = Failure.http(429).description(hosted: true)
+        XCTAssertTrue(hostedLimit.contains("one lifetime review"))
+        XCTAssertTrue(hostedLimit.contains("two paid turns"))
+        XCTAssertFalse(hostedLimit.contains("another review"))
+        XCTAssertTrue(Failure.http(429).description(hosted: false).contains("another review"))
     }
 
 
@@ -65,7 +114,10 @@ final class ContractTests: XCTestCase {
         let phone = Connection(endpoint: endpoint, token: token, scope: UUID())
         defer { try? LibraryStore(scope: phone.scope).clear() }
         var claims = 0, saves = 0, revokes = 0, creates = 0
-        var enabled = false, budgetAvailable = true
+        var enabled = false, budgetAvailable = true, malicious = false, legacy = false
+        var checks = 0, budgets = 0
+        let exact = Budget(jobCents: 110, totalCents: 110, remainingCents: 110, holdCents: 54)
+        var terms = exact
         let app = Curator(readConnection: { nil }, requestClaim: { received in
             XCTAssertEqual(received, code)
             claims += 1
@@ -77,11 +129,14 @@ final class ContractTests: XCTestCase {
         }, revokeClaim: { _ in revokes += 1 }, requestService: { api in
             XCTAssertEqual(api.endpoint, endpoint)
             XCTAssertEqual(api.token, token)
+            checks += 1
+            if legacy { return nil }
             return ServiceStatus(funding: enabled ? .trial : .disabled, ready: enabled,
-                                 supportsBYOK: true, provider: "OpenAI")
+                                 supportsBYOK: malicious, provider: "OpenAI")
         }, requestBudget: { _ in
+            budgets += 1
             if !budgetAvailable { throw Failure.disconnected }
-            return Budget(jobCents: 100, totalCents: 300, remainingCents: 300, holdCents: 54)
+            return terms
         }, createJob: { _, _ in
             creates += 1
             throw Failure.unsafe
@@ -108,6 +163,63 @@ final class ContractTests: XCTestCase {
         app.start(audio: false, allowAI: false)
         XCTAssertNil(app.task)
         XCTAssertEqual(creates, 0)
+        let prior = checks
+        app.changeService(key: "sk-synthetic")
+        app.changeService(remove: true)
+        app.changeService(funding: .trial)
+        XCTAssertNil(app.task)
+        XCTAssertEqual(checks, prior)
+        // A previously approved display cannot be used after incompatible or
+        // legacy hosted status arrives. Neither status may trigger a budget read.
+        for isLegacy in [false, true] {
+            malicious = !isLegacy
+            legacy = isLegacy
+            let before = budgets
+            app.refreshService()
+            await app.task?.value
+            XCTAssertTrue(app.serviceBlocked)
+            XCTAssertFalse(app.serviceChecked)
+            XCTAssertNil(app.connection?.budget)
+            XCTAssertNil(app.serviceStatus)
+            XCTAssertEqual(app.fundingLabel, "AI service unconfirmed")
+            XCTAssertEqual(budgets, before)
+            app.start(audio: false, allowAI: true)
+            XCTAssertNil(app.task)
+            XCTAssertEqual(creates, 0)
+        }
+        malicious = false
+        legacy = false
+        // Reject widened, undercut, wrong-hold, and impossible remaining balances.
+        // The app cannot present or consent while any such response is cached.
+        let invalid = [
+            Budget(jobCents: 110, totalCents: 111, remainingCents: 110, holdCents: 54),
+            Budget(jobCents: 111, totalCents: 111, remainingCents: 110, holdCents: 54),
+            Budget(jobCents: 100, totalCents: 110, remainingCents: 100, holdCents: 54),
+            Budget(jobCents: 110, totalCents: 110, remainingCents: 110, holdCents: 55),
+            Budget(jobCents: 110, totalCents: 110, remainingCents: 111, holdCents: 54),
+            Budget(jobCents: 110, totalCents: 110, remainingCents: -1, holdCents: 54),
+        ]
+        for invalidTerms in invalid {
+            terms = invalidTerms
+            app.refreshService()
+            await app.task?.value
+            XCTAssertFalse(app.serviceChecked)
+            XCTAssertTrue(app.serviceBlocked)
+            XCTAssertNil(app.connection?.budget)
+            XCTAssertThrowsError(try app.present(catalog))
+            app.start(audio: false, allowAI: true)
+            XCTAssertNil(app.task)
+            XCTAssertEqual(creates, 0)
+        }
+        terms = Budget(jobCents: 110, totalCents: 110, remainingCents: 0, holdCents: 54)
+        app.refreshService()
+        await app.task?.value
+        XCTAssertTrue(app.serviceChecked)
+        XCTAssertTrue(app.blockedByBalance)
+        app.start(audio: false, allowAI: true)
+        XCTAssertNil(app.task)
+        XCTAssertEqual(creates, 0)
+        terms = exact
         budgetAvailable = false
         app.refreshService()
         await app.task?.value
@@ -182,9 +294,9 @@ final class ContractTests: XCTestCase {
         var creates = [String](), reads = [String]()
         var held = true
         let app = Curator(readConnection: { phone }, requestService: { _ in
-            ServiceStatus(funding: .trial, ready: true, supportsBYOK: true, provider: "OpenAI")
+            ServiceStatus(funding: .trial, ready: true, supportsBYOK: false, provider: "OpenAI")
         }, requestBudget: { _ in
-            Budget(jobCents: 100, totalCents: 300, remainingCents: 300, holdCents: 54)
+            Budget(jobCents: 110, totalCents: 110, remainingCents: 110, holdCents: 54)
         }, createJob: { _, body in
             creates.append(body.id)
             throw Failure.http(503)
@@ -311,8 +423,8 @@ final class ContractTests: XCTestCase {
         }
         let app = Curator(readConnection: { phone }, requestService: { _ in
             checks += 1
-            return ServiceStatus(funding: .trial, ready: true, supportsBYOK: true, provider: "OpenAI")
-        }, requestBudget: { _ in Budget(jobCents: 100, totalCents: 300, remainingCents: 300, holdCents: 54) },
+            return ServiceStatus(funding: .trial, ready: true, supportsBYOK: false, provider: "OpenAI")
+        }, requestBudget: { _ in Budget(jobCents: 110, totalCents: 110, remainingCents: 110, holdCents: 54) },
             sampleEvidence: { _, request, _, _ in
                 sampled.append(request.id)
                 return (request, [Data([1, 2, 3])])

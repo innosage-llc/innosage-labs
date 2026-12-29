@@ -120,7 +120,7 @@ def verify_commit(plan, prepare, slot, binding, value, raw, snapshot, now):
 
 
 def renew_once(plan, prepared, slot, observation, expected_binding, transport,
-               *, wall=time.time, monotonic=time.monotonic):
+               *, wall=time.time, monotonic=time.monotonic, active_checkpoint=None):
     """Prepare, publish once, and verify an actual controller receipt.
 
     Transport contract: snapshot() gives the exact current binding, accepted
@@ -135,6 +135,17 @@ def renew_once(plan, prepared, slot, observation, expected_binding, transport,
     first = transport.snapshot()
     now = int(wall())
     prior, receipt = active_input(plan, prepared, slot, expected_binding, first, now)
+    if active_checkpoint is not None:
+        # Scheduled renewal is never also a bootstrap/recovery. The exact
+        # previously confirmed bytes must still authorize live traffic.
+        live = ctl.verify_readback(first["table"], plan["namespacePolicies"]["relay-" + slot])
+        if (prior is None or not live
+                or sha(prior) != active_checkpoint["inputSHA256"]
+                or receipt["observedAt"] != active_checkpoint["confirmedAt"]
+                or first["target"]["expires"] != active_checkpoint["expires"]):
+            raise ValueError("scheduled renewal lost its exact active lease")
+        prior_deadline = min(active_checkpoint["expires"],
+                             first["observedAt"] + live["expires"])
     # Start the short apply window after the slow identity and prior readbacks.
     now_wall, now_mono = wall(), monotonic()
     if (now_wall < begin_wall or now_mono < begin_mono
@@ -152,6 +163,8 @@ def renew_once(plan, prepared, slot, observation, expected_binding, transport,
     digest = sha(raw)
     expires = value["refresh"]["target"]["expires"]
     deadline = value["refresh"]["applyBefore"]
+    if active_checkpoint is not None and deadline >= prior_deadline:
+        raise ValueError("scheduled renewal cannot outlive its prior lease before apply")
     # Bounded confirmation grace is independent of the controller's unchanged
     # two-second apply deadline; it never changes the kernel/target expiry.
     confirm_wall = min(deadline + CONFIRM_SECONDS, renew_by, expires)

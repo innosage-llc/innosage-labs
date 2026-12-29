@@ -134,7 +134,8 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
             and s["model"] == "gpt-6-luna" and s["effort"] == "medium"
             and type(s["reviewed"]) is int and s["reviewed"] == 6
             and s["fixtureCriterionMatchedAll"] is True and s["fixtureCriterionMatches"] == 2
-            and s["scope"] == "one synthetic review; no retries"
+            and s.get("media") == "generated-stills-only" and type(s.get("selectedSyntheticStills")) is int
+            and s["selectedSyntheticStills"] == 6 and s["scope"] == "one synthetic review; no retries"
             and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", s["syntheticSlot"])
             and s["syntheticSlotAlias"] == "a"
             and all(re.fullmatch(r"[a-f0-9]{64}", s[k]) for k in ("deploymentSHA256", "ownerApprovalSHA256",

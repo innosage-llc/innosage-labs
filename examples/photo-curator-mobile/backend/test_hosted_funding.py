@@ -22,7 +22,7 @@ class Funding(test_hosted.Hosted):
             with guard():
                 self.synthetic_sends[slot].append(key)
             return final(**params)
-        manager=CredentialManager(self.root/slot,self.vaults[slot],default_funding="trial",
+        manager=CredentialManager(self.root/slot,self.vaults[slot],default_funding="trial",allow_byok=False,
                                   operator_key=lambda:"sk-synthetic-trial-"+slot*8,
                                   reviewer=reviewer)
         worker=Worker(self.root/slot,"127.0.0.1",port,"127.0.0.1",bootstrap,
@@ -35,14 +35,17 @@ class Funding(test_hosted.Hosted):
             self.resources.callback(self.stop_worker,slot)
         return worker
 
-    def test_three_tenant_byok_and_no_fallback_through_gateway(self):
+    def test_three_managed_tenants_reject_personal_keys_and_preserve_each_budget(self):
         tokens={slot:self.claim(slot) for slot in SLOTS}
         byok="sk-synthetic-byok-"+("a"*8)
-        self.assertEqual(self.call("POST","/v3/credentials",{"key":byok},tokens["a"]),
-                         {"funding":"byok","ready":True,"supportsBYOK":True,"provider":"OpenAI"})
-        for slot in ("b","c"):
-            self.assertEqual(self.call("GET","/v3/service",token=tokens[slot])["funding"],"trial")
-        self.assertNotIn(byok.encode(),(self.root/"a"/"credentials.vault").read_bytes())
+        before_vault = (self.root/"a"/"credentials.vault").read_bytes()
+        self.call("POST","/v3/credentials",{"key":byok},tokens["a"],status=404)
+        self.call("DELETE","/v3/credentials",token=tokens["a"],status=404)
+        self.call("POST","/v3/funding",{"funding":"trial"},tokens["a"],status=404)
+        self.assertEqual(before_vault, (self.root/"a"/"credentials.vault").read_bytes())
+        for slot in SLOTS:
+            self.assertEqual(self.call("GET","/v3/service",token=tokens[slot]),
+                             {"funding":"trial","ready":True,"supportsBYOK":False,"provider":"OpenAI"})
         self.assertFalse(any(self.synthetic_sends.values()))
         paths={}
         for slot in SLOTS:
@@ -57,26 +60,20 @@ class Funding(test_hosted.Hosted):
                     break
                 time.sleep(.01)
             self.assertEqual(snapshot["status"],"complete")
-        self.assertEqual(self.synthetic_sends["a"],[byok])
-        self.assertEqual(self.synthetic_sends["b"],["sk-synthetic-trial-"+"b"*8])
-        self.assertEqual(self.synthetic_sends["c"],["sk-synthetic-trial-"+"c"*8])
+        for slot in SLOTS:
+            self.assertEqual(self.synthetic_sends[slot],["sk-synthetic-trial-"+slot*8])
         before=self.call("GET","/v2/budget",token=tokens["a"])
-        self.assertEqual(self.call("DELETE","/v3/credentials",token=tokens["a"])["funding"],"disabled")
         a=self.targets["a"]
         from backend.hosted import digest
         self.stop_worker("a")
         self.worker("a",digest(a.bootstrap()),a.port)
-        self.assertEqual(self.call("GET","/v3/service",token=tokens["a"])["funding"],"disabled")
-        self.call("POST","/v2/jobs",job(count=1),tokens["a"],status=403)
-        self.assertEqual(self.call("GET","/v2/budget",token=tokens["a"]),before)
-        self.assertEqual(self.call("GET","/v3/service",token=tokens["b"])["funding"],"trial")
-        self.assertEqual(self.call("GET","/v3/service",token=tokens["c"])["funding"],"trial")
-        self.call("POST","/v3/funding",{"funding":"trial"},tokens["a"],status=409)
+        self.call("GET",paths["a"]+"/export",token=tokens["a"])
         self.call("DELETE",paths["a"],token=tokens["a"])
-        restored=self.call("POST","/v3/funding",{"funding":"trial"},tokens["a"])
-        self.assertEqual(restored,{"funding":"trial","ready":True,"supportsBYOK":True,"provider":"OpenAI"})
-        self.assertEqual(self.call("GET","/v2/budget",token=tokens["a"]),before)
-        self.assertEqual(self.synthetic_sends["a"],[byok])
+        self.call("POST","/v2/jobs",job(count=1),tokens["a"],status=429)
+        self.assertEqual(self.call("GET","/v2/budget",token=tokens["a"]),before | {"remainingCents":0})
+        self.call("DELETE","/v1/device",token=tokens["a"])
+        self.call("GET","/v3/service",token=tokens["a"],status=401)
+        self.assertEqual(self.call("GET","/v3/service",token=tokens["b"])["funding"],"trial")
 
 
 class InertSyntheticSpare(unittest.TestCase):
@@ -89,7 +86,7 @@ class InertSyntheticSpare(unittest.TestCase):
             state = Path(folder)
             vault = Fernet.generate_key()
             def manager():
-                return CredentialManager(state,vault,default_funding="trial",operator_key=None)
+                return CredentialManager(state,vault,default_funding="trial",allow_byok=False,operator_key=None)
             def worker(enabled):
                 return Worker(state,"127.0.0.1",0,"127.0.0.1","d"*64,
                               credentials=manager(),claim_enabled=enabled)

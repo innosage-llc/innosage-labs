@@ -59,6 +59,7 @@ def candidate(roster=None, now=None):
     live.update(status="passed-transport-and-user-override",
                 mode="live", model="gpt-6-luna", effort="medium", reviewed=6, fixtureCriterionMatchedAll=True,
                 fixtureCriterionMatches=2, scope="one synthetic review; no retries",
+                selectedSyntheticStills=6, media="generated-stills-only",
                 originalUploads=0, audioBytes=0, clientBytes=100, serverBytes=100, humanOverride=True,
                 exportedDecisions=True, syntheticOriginalsUnchanged=True, testJobDeleted=True,testPairRevoked=True,
                 physicalDevice=False, actualUsage={"usd":.01,"input":100,"output":12}, remainingCents=109)
@@ -114,6 +115,7 @@ class HostedRelease(unittest.TestCase):
                       dict(syntheticSlot="a"), dict(syntheticSlotAlias="other"), dict(ownerApprovalSHA256=""),
                       dict(gatewayReadbackSHA256=""),
                       dict(workerBindingSHA256=""), dict(fixtureCriterionMatches=1),
+                      dict(selectedSyntheticStills=5), dict(media="mixed"),
                       dict(probeStartedAt=1), dict(probeFinishedAt=int(datetime.now(timezone.utc).timestamp())+60)):
             p,d,i,s,originals=candidate()
             bad=s|delta; p["approved"]["hostedSyntheticProofSHA256"]=sha(raw(bad))

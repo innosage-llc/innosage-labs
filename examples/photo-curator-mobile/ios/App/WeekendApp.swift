@@ -287,7 +287,8 @@ struct Destination: View {
         VStack(alignment: .leading, spacing: 6) {
             Label(Fixture.active ? "Demo Mac" : endpoint.hosted ? "InnoSage private beta · " + endpoint.origin : endpoint.origin, systemImage: "lock.shield").font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(endpoint.mode == .fixture ? "Offline replay · Scripted choices" : "OpenAI · Live review may incur charges")
+            Text(endpoint.mode == .fixture ? "Offline replay · Scripted choices" :
+                 endpoint.hosted ? "OpenAI · InnoSage trial credits" : "OpenAI · Live review may incur charges")
                 .foregroundStyle(.primary.opacity(0.78))
         }
     }
@@ -458,18 +459,26 @@ struct Consent: View {
                     if endpoint.mode == .live, let budget = app.connection?.budget {
                         Text("OpenAI · GPT-6 Luna Medium").font(.headline)
                         Text(app.fundingLabel).font(.subheadline.weight(.semibold))
-                        Text("The selected server forwards visual samples, review context and your instructions to OpenAI. Faces and text may be visible.")
+                        Text(endpoint.hosted
+                             ? "InnoSage’s private beta server forwards visual samples, review context and your instructions to OpenAI using InnoSage trial credits. Faces and text may be visible. No personal API key is needed."
+                             : "The selected server forwards visual samples, review context and your instructions to OpenAI. Faces and text may be visible.")
                         Text("OpenAI applies the project’s data policy. Default abuse-monitoring logs may retain content for up to 30 days. Turning storage off is not zero retention.").font(.footnote)
-                        if app.serviceStatus?.funding == .byok {
+                        if !endpoint.hosted && app.serviceStatus?.funding == .byok {
                             Text("Your OpenAI project’s policy and charges apply. The app’s review limits still apply.").font(.footnote)
                         }
-                        Text("Estimated USD limits · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this service. Each request to OpenAI holds \(price(budget.holdCents)) until usage is known.")
+                        if endpoint.hosted {
+                            Text("Each invite allows one review for its lifetime, with at most two paid AI turns within that same review. Deleting a review or refreshing does not reset the trial.")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Text("Local service limits (estimated USD) · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this service. Each request to OpenAI holds \(price(budget.holdCents)) until usage is known. These limits are not a provider invoice.")
                             .font(.subheadline)
                         if app.blockedByBalance {
-                            Text("Only \(price(budget.remainingCents)) available. Each request needs \(price(budget.holdCents)). If another review is running, check again when it finishes.")
+                            Text(endpoint.hosted
+                                 ? "Only \(price(budget.remainingCents)) available. New AI work cannot start at this balance. Exhausted trial credits cannot be reset; your saved choices remain available."
+                                 : "Only \(price(budget.remainingCents)) available. Each request needs \(price(budget.holdCents)). If another review is running, check again when it finishes.")
                                 .font(.subheadline.weight(.semibold))
                                 .accessibilityIdentifier("insufficientCredit")
-                            Button("Check balance again") { app.refreshOffer() }
+                            Button(endpoint.hosted ? "Check trial status" : "Check balance again") { app.refreshOffer() }
                                 .disabled(app.busy).frame(minHeight: 44)
                                 .accessibilityIdentifier("checkBalance")
                         }
@@ -545,7 +554,7 @@ struct InviteSheet: View {
     var body: some View {
         Form {
             Text("InnoSage private beta").font(.title2.bold())
-            Text("Paste your one-time invitation code or invitation link. This sends no photos and does not start AI.")
+            Text("Paste your one-time invitation code or invitation link. This sends no photos and does not start AI. InnoSage funds the private beta; never enter your own OpenAI API key. Each invite allows one lifetime review with at most two paid AI turns within that review.")
             SecureField("Private invite", text: $code)
                 .textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .accessibilityIdentifier("inviteCode")
@@ -571,7 +580,19 @@ struct AIServiceSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let endpoint = app.connection?.endpoint {
                     Destination(endpoint: endpoint)
-                    if let status = app.serviceStatus {
+                    if endpoint.hosted {
+                        Text("InnoSage managed trial").font(.headline)
+                        Text("InnoSage provides trial credits for approved reviews. Each invite allows one lifetime review and at most two paid AI turns within that review. Credits are not replenished by deleting or refreshing a review. There is no personal API key or alternate funding option.")
+                        if app.serviceChecked, let status = app.serviceStatus {
+                            Text(status.ready ? "Configured. Provider access is checked only during an approved review." : "AI is disabled or not configured.")
+                        } else {
+                            Text("Service status unavailable. Refresh before starting a review.")
+                        }
+                        Text("When you approve a review, the private beta server sends visual samples, review context and your instructions to OpenAI. Audio is optional and OpenAI receives measured sound levels only.")
+                            .font(.footnote)
+                        Text("If the service is unavailable or credits run out, new AI work stops. You can still view saved picks or request withdrawal and deletion when the server is reachable.")
+                            .font(.footnote)
+                    } else if let status = app.serviceStatus {
                         Text(status.funding.label).font(.headline)
                         Text(!app.serviceChecked ? "AI limits or service status are not confirmed. Refresh before starting a review." : status.ready ? "Configured. Provider access is checked only during an approved review." : "AI is disabled or not configured.")
                         if status.supportsBYOK {
@@ -579,16 +600,16 @@ struct AIServiceSheet: View {
                                 SecureField("Your OpenAI API key", text: $key)
                                     .textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never)
                                     .accessibilityIdentifier("ownKey")
-                                Text("The selected server receives this key once over its authenticated connection. It stores the key securely. The iPhone does not save it. Your own project bears AI charges, subject to the same trial limits.")
+                                Text("The selected server receives this key once over its authenticated connection. It stores the key securely. The iPhone does not save it. Your own project bears AI charges, subject to the local service limits.")
                                     .font(.footnote)
                                 Primary("Save own key", "key", "saveOwnKey") {
                                     let submitted = key
                                     key = ""
                                     app.changeService(key: submitted)
                                 }.disabled(app.busy || !Wire.ownKey(key))
-                                Button(endpoint.hosted ? "Use trial credits" : "Use server owner’s key") {
+                                Button("Use server owner’s key") {
                                     key = ""
-                                    app.changeService(funding: endpoint.hosted ? .trial : .owner)
+                                    app.changeService(funding: .owner)
                                 }.disabled(app.busy)
                             } else {
                                 Text("Export and delete retained reviews before changing funding or replacing a key.")
@@ -611,7 +632,7 @@ struct AIServiceSheet: View {
                     }
                     Button("Refresh service") { app.refreshService() }.disabled(app.busy)
                     if let terms = app.connection?.budget {
-                        Text("USD limits: \(Double(terms.jobCents)/100, format: .currency(code: "USD")) per review · \(Double(terms.remainingCents)/100, format: .currency(code: "USD")) remaining")
+                        Text("Local service limits (estimated USD): \(Double(terms.jobCents)/100, format: .currency(code: "USD")) per review · \(Double(terms.remainingCents)/100, format: .currency(code: "USD")) remaining. Not a provider invoice.")
                     }
                     if app.busy { ProgressView() }
                 }

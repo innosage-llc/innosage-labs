@@ -272,6 +272,55 @@ fresh prepare. A real canonical Compose project still needs a bound
 operator adapter, exact image/volume/namespace readback, local private
 deployment/restart qualification and separate activation authorization.
 
+### Unattended renewal boundary (source-only)
+
+For a separately approved and qualified on-host adapter, use
+`scripts.provider_lifecycle.initialize` only as an explicit operator action
+after the manual `renew_once` and an independently verified currently active
+lease; the new owner-private journal must not already exist.
+`renew_scheduled` is the scheduler-independent ongoing entry point, taking
+the same scoped binding/transport and the approved read-only DNS observation
+callback. Neither entry point creates a deployment, installs a scheduler,
+acquires live credentials or grants authority for provider access.
+
+The journal stores only the binding hash and last confirmed renewal receipt
+(not user/credential records or raw DNS evidence). Keep it in a dedicated
+0700 operator-only directory outside the tenant state, inbox, and repository.
+The journal locks across the whole attempt and fsyncs a sticky held state
+before querying or publishing. A missed `renewBy`, any observed DNS/clock/
+binding/table error, lost confirmation or process interruption must stop
+further unattended renewal; do not reset, replace or delete that journal
+to resume automatically. A still-valid previous kernel lease may continue
+until its unchanged expiry; the journal is not a revocation mechanism.
+It never grants a scheduled bootstrap, refresh of a held/expired lease,
+or a new lease after the old live readback's expiry. Normal scheduler
+restart with the same active deployment is permitted only while the exact
+old lease is independently verifiable and still within its observation
+deadline. Recheck the exact wall-clock and monotonic deadline immediately
+before invoking observation, and reject a returned observation whose recorded
+start is at or after the deadline even if the callback had started earlier.
+An observation genuinely started beforehand may finish later only within the
+existing query and prior lease/apply bounds. No later publication is allowed
+when either observation-start gate fails. A relay/controller/writer restart, even with the same container
+ID, requires manual requalification. Preserve the held journal and original
+private receipts, follow the scoped stop/retire/empty-policy procedure above,
+and explicitly create a new journal only after fresh qualification and
+authorization. Do not auto-restart containers or broaden network policy.
+
+Actual deployment qualification must exercise missed observation, DNS
+failure, interruption before publication and after replacement, a missed
+confirmation, old-generation rejection, and independent kernel expiry.
+For each case preserve minimal sanitized receipt identity, observation time,
+result and expiry (no provider credential, Authorization, invite, filename,
+media or user content); confirm no stale journal/writer can renew a new
+generation. Inspect only app-specific configuration/readback and controlled
+synthetic traffic. Exercise privacy and deletion using synthetic consented
+test jobs, not real participant records, and preserve evidence of negative
+cross-tenant and wrong-path attempts without request bodies or secrets.
+This source gate alone is not a deployed adapter, proof of an unattended
+service, TLS acceptance, real privacy/retention compliance or permission
+to fund a trial.
+
 ## Model-free qualification and release boundaries
 
 scripts/verify_docker_native.py is an explicit opt-in disposable local

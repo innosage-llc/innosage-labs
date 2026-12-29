@@ -121,6 +121,7 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
                                            "certificate": f"/run/trust/{slot}.pem",
                                            "bootstrapFile": f"/run/secrets/{slot}-bootstrap"}
         plan["configs"][worker] = {"state": "/state", "host": w, "port": 8743, "gatewayIP": g,
+                                   "cohort": environment, "slot": slot,
                                    "bootstrapFile": "/run/secrets/bootstrap", "vaultKeyFile": "/run/secrets/vault",
                                    "trialKeyFile": "/run/secrets/trial" if funded else None}
         uid_base = 21000 if environment == "synthetic" else 31000

@@ -10,10 +10,13 @@ import re
 import stat
 import sys
 import threading
+import time
 
 from .protocol import Error, fields, require
 from .server import HOSTS, Handler, Service
 from .storage import Limits
+from .credentials import valid_key
+from .review_support.transport import MODEL, EFFORT
 
 LIMIT = 110
 
@@ -38,6 +41,34 @@ def bootstrap_digest(path):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+def trial_credential(path, *, cohort, slot, binding, clock=time.time):
+    """Read a dedicated per-slot offline-approved lease; legacy raw keys never enable hosted AI."""
+    if not ((cohort == "synthetic" and slot == "a")
+            or (cohort == "testers" and slot in ("a", "b", "c"))):
+        return None
+    try:
+        def unique(pairs):
+            values = dict(pairs)
+            if len(values) != len(pairs):
+                raise ValueError("duplicate field")
+            return values
+        lease = json.loads(secret_file(Path(path)), object_pairs_hook=unique)
+        fixed = dict(schema="managed-trial-v1", cohort=cohort, slot=slot,
+                     workerBinding=binding, provider="OpenAI", model=MODEL, effort=EFFORT,
+                     maxCents=LIMIT, maxReviews=1, maxTurns=2)
+        times = ("notBefore", "expiresAt")
+        if (type(lease) is not dict or set(lease) != set(fixed) | set(times) | {"projectKey"}
+                or any(type(lease[k]) is not type(v) or lease[k] != v for k, v in fixed.items())
+                or any(type(lease[k]) is not int for k in times)
+                or not (0 < lease["expiresAt"] - lease["notBefore"] <= 86400
+                        and lease["notBefore"] <= clock() < lease["expiresAt"])
+                or not valid_key(lease["projectKey"])):
+            return None
+        return lease["projectKey"]
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return None
+
+
 class WorkerHandler(Handler):
     def _route(self):
         if self.path.startswith("/internal/"):
@@ -60,7 +91,7 @@ class WorkerHandler(Handler):
             raise Error(404)
         # Hosted users cannot issue or redeem a self-host QR, even if a
         # worker address is accidentally discoverable.
-        if self.path == "/v1/pair":
+        if self.path in ("/v1/pair", "/v3/credentials", "/v3/funding"):
             raise Error(404)
         return super()._route()
 
@@ -80,10 +111,12 @@ class Worker(Service):
         self.claim_lock = threading.Lock()
         # Reviewer injection is a test-only interface; CLI always uses the
         # dedicated credential manager.
+        if credentials is not None and (credentials.allow_byok or credentials.default_funding != "trial"):
+            raise ValueError("Hosted credentials must be operator-managed only")
         options = {"credentials": credentials} if credentials is not None else {"reviewer": reviewer}
         if credentials is None and reviewer is None:
             raise ValueError("managed credentials required")
-        super().__init__(state, host, port, "live", limits=Limits(LIMIT, LIMIT), **options, **kwargs)
+        super().__init__(state, host, port, "live", limits=Limits(LIMIT, LIMIT), managed_trial=(credentials is not None), **options, **kwargs)
         self.RequestHandlerClass = WorkerHandler
         try:
             self.ledger.enable_hosted_dispatch()
@@ -126,7 +159,12 @@ def main():
     os.umask(0o077)
     os.environ.pop("OPENAI_API_KEY", None)
     cfg = json.loads(secret_file(args.config))
-    fields(cfg, "state", "host", "port", "gatewayIP", "bootstrapFile", "vaultKeyFile", "trialKeyFile")
+    fields(cfg, "state", "host", "port", "gatewayIP", "bootstrapFile", "vaultKeyFile", "trialKeyFile",
+           *(("cohort", "slot") if "cohort" in cfg or "slot" in cfg else ()))
+    cohort, slot = cfg.get("cohort"), cfg.get("slot")
+    if cohort is not None and (cohort not in ("synthetic", "testers") or slot not in ("a", "b", "c")):
+        raise ValueError("unexpected hosted slot")
+    binding = bootstrap_digest(Path(cfg["bootstrapFile"]))
     state = Path(cfg["state"])
     if state.resolve() != state or not state.is_dir() or state.stat().st_mode & 0o077:
         raise ValueError("private preprovisioned state required")
@@ -135,11 +173,11 @@ def main():
     trial = cfg["trialKeyFile"]
     if trial is not None and (type(trial) is not str or not trial):
         raise ValueError("explicit provider path or null synthetic spare required")
-    operator_key = (lambda: secret_file(Path(trial)).decode("ascii").strip()) if trial is not None else None
+    operator_key = (lambda: trial_credential(trial, cohort=cohort, slot=slot, binding=binding)) if trial is not None else None
     manager = CredentialManager(state, secret_file(Path(cfg["vaultKeyFile"])).strip(),
-                                default_funding="trial", operator_key=operator_key)
+                                default_funding="trial", operator_key=operator_key, allow_byok=False)
     with Worker(state, cfg["host"], cfg["port"], cfg["gatewayIP"],
-                bootstrap_digest(Path(cfg["bootstrapFile"])), credentials=manager,
+                binding, credentials=manager,
                 claim_enabled=trial is not None) as worker:
         worker.run_until_stopped()
 

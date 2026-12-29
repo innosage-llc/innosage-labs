@@ -19,7 +19,7 @@ from backend.test_server import job, upload
 
 
 def child(state, bootstrap, result):
-    manager=CredentialManager(state,Fernet.generate_key(),default_funding="trial",
+    manager=CredentialManager(state,Fernet.generate_key(),default_funding="trial", allow_byok=False,
                               operator_key=lambda:"sk-synthetic-test-key", reviewer=lambda key,**kw:final(**kw))
     with Worker(state,"127.0.0.1",0,"127.0.0.1",bootstrap,credentials=manager) as worker:
         pem=x509.load_pem_x509_certificate((state/"identity.pem").read_bytes())
