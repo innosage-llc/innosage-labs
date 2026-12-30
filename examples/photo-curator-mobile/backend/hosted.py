@@ -163,6 +163,7 @@ class Registry:
         self.project = dict(project) if project is not None else None
         self.attest = AppAttest(project["appAttest"]) if project else None
         self.challenges = {}
+        self.registration_lock = threading.Lock()
         if (project and invites is not None) or (initialize and not project):
             raise ValueError("separate synthetic and installation access")
         create = initialize or invites is not None
@@ -283,7 +284,24 @@ class Registry:
             pending = self.challenges.pop(challenge, None)
         require(pending and pending[0] == key and pending[1] > time.monotonic(), 401)
 
+    def reconcile(self, key, challenge):
+        # Serialize against registration all the way through its SQLite commit.
+        # A confirmed negative must also invalidate a late HTTP submission.
+        require(self.attest and type(key) is str and TOKEN.fullmatch(key)
+                and type(challenge) is str and TOKEN.fullmatch(challenge), 401)
+        with self.registration_lock, self.lock:
+            pending = self.challenges.get(challenge)
+            if pending:
+                require(pending[0] == key, 401)
+                del self.challenges[challenge]
+            row = self.db.execute("SELECT 1 FROM installations WHERE key=?", (key,)).fetchone()
+            return {"registered": bool(row)}  # Includes revoked installations. Never rotate those keys.
+
     def register(self, key, challenge, attestation):
+        with self.registration_lock:
+            return self._register(key, challenge, attestation)
+
+    def _register(self, key, challenge, attestation):
         self._consume(key, challenge)
         point = self.attest.attest(key, attestation, client_hash("register", key, challenge))
         # Reserve a worker once, before any external write. A lost reply is
@@ -550,7 +568,7 @@ def inventory(state, authority, targets, project=None):
 class GatewayHandler(Handler):
     def _body(self, expected_digest=None):
         limit = {"/v3/invite/claim": 512, "/v3/device/challenge": 512,
-                 "/v3/device/register": 33792}.get(self.path)
+                 "/v3/device/reconcile": 512, "/v3/device/register": 33792}.get(self.path)
         if limit is not None and self.command == "POST":
             lengths = self.headers.get_all("Content-Length", [])
             require(len(lengths) == 1 and re.fullmatch(r"[0-9]{1,12}", lengths[0]))
@@ -564,12 +582,15 @@ class GatewayHandler(Handler):
         require(len(self.path) <= 200 and re.fullmatch(r"/[A-Za-z0-9/_-]+",self.path)
                 and "//" not in self.requestline)
         registry = self.server.registry
-        if self.command == "POST" and self.path in ("/v3/device/challenge", "/v3/device/register"):
+        if self.command == "POST" and self.path in ("/v3/device/challenge", "/v3/device/register", "/v3/device/reconcile"):
             require(registry.attest and not self.headers.get_all("Authorization", []), 401)
             body = self._body()
             if self.path == "/v3/device/challenge":
                 fields(body, "key")
                 return registry.challenge(body["key"])
+            if self.path == "/v3/device/reconcile":
+                fields(body, "key", "challenge")
+                return registry.reconcile(**body)
             fields(body, "key", "challenge", "attestation")
             return registry.register(**body)
         if self.command == "POST" and self.path == "/v3/invite/claim":

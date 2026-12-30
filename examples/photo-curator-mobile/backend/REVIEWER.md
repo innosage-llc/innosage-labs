@@ -39,7 +39,7 @@ python -m fixtures.focus
 - The synthetic runners need a full example checkout. The service needs only
   the backend and its dependencies. Tested locally on macOS with Python
   3.14.7, `openai-codex` and `openai-codex-cli-bin` 0.177.4, Pydantic 2.14.4,
-  Pillow 13.0.0, cryptography 51.0.1 and qrcode 8.3.1. The
+  Pillow 13.0.0, cbor2 6.3.0, cryptography 51.0.1 and qrcode 8.3.1. The
   [official Python SDK](https://github.com/openai/codex/tree/main/sdk/python)
   and bundled CLI are distributed separately under Apache-2.0. Keep the
   matching versions together. Recheck actual wire inputs before upgrading.

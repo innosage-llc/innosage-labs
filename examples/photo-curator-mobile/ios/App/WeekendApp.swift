@@ -310,6 +310,7 @@ struct PairOffer: View {
 struct LibraryHome: View {
     @Environment(Curator.self) private var app
     @State private var choosing = false
+    @State private var position = ScrollPosition(edge: .top)
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
@@ -321,6 +322,13 @@ struct LibraryHome: View {
                 savedReviews
             }
             .padding()
+        }
+        .scrollPosition($position)
+        .onChange(of: app.access) { prior, next in
+            if Endpoint.internalBuild && prior == .ask && (next == .full || next == .limited) {
+                // The permission button may have been several screens down at large text sizes.
+                position.scrollTo(edge: .top)
+            }
         }
         .navigationTitle(Endpoint.internalBuild ? "Choose photos" : "Weekends")
         .toolbar {
@@ -547,7 +555,7 @@ struct ConnectionSheet: View {
                     Text(endpoint.hosted ? "Forgetting removes your reviews from this iPhone only. Server data and access will remain until revoked." : "Server unreachable or certificate changed? You can forget the connection locally. The server will still hold your pairing and reviews.")
                         .font(.footnote).foregroundStyle(Color.curatorSupportingText)
                     DestructiveAction("Forget on this phone only") { forgetting = true }.frame(minHeight: 44)
-                        .confirmationDialog("Clear this phone’s library and pairing without revoking server access?",
+                        .confirmationDialog("Clear this phone’s library and connection without revoking server access?",
                                             isPresented: $forgetting, titleVisibility: .visible) {
                             Button("Forget locally", role: .destructive) { app.forget() }
                         }

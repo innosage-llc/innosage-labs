@@ -2,9 +2,11 @@
 import base64
 from datetime import datetime, timezone
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import re
 
+import cbor2
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -26,45 +28,28 @@ def client_hash(*parts):
 
 
 class CBOR:
-    """Small definite-length subset for DeviceCheck. Reject ambiguous keys and extra data."""
+    """Decode only definite, unambiguous DeviceCheck maps. Keep exact item boundaries."""
 
     def __init__(self, data):
-        self.data = memoryview(data)
-        self.offset = 0
-        self.remaining = 128
+        self.stream = BytesIO(data)
+        self.decoder = cbor2.CBORDecoder(self.stream, read_size=1, max_depth=6,
+                                         allow_indefinite=False, allow_duplicate_keys=False)
 
-    def take(self, count):
-        end = self.offset + count
-        require(end <= len(self.data), 401)
-        part = self.data[self.offset:end]
-        self.offset = end
-        return bytes(part)
-
-    def read(self, depth=0):
-        self.remaining -= 1
-        require(depth <= 6 and self.remaining >= 0, 401)
-        kind, length = divmod(self.take(1)[0], 32)
-        require(kind <= 5 and length <= 27, 401)
-        if length >= 24:
-            length = int.from_bytes(self.take(1 << (length - 24)), "big")
-        if kind <= 1:
-            return length if kind == 0 else -1 - length
-        if kind <= 3:
-            data = self.take(length)
-            return data if kind == 2 else data.decode("utf-8")
-        require(length <= 32, 401)
-        if kind == 4:
-            return [self.read(depth + 1) for _ in range(length)]
-        result = {}
-        for _ in range(length):
-            key = self.read(depth + 1)
-            require(type(key) in (str, int) and key not in result, 401)
-            result[key] = self.read(depth + 1)
-        return result
+    def read(self):
+        start = self.stream.tell()
+        try:
+            value = self.decoder.decode()
+            # Reject extra wrappers, type aliases and semantic tags. The Apple
+            # structural sample round-trips without changing map order or bytes.
+            require(type(value) is dict and all(type(k) in (str, int) for k in value)
+                    and cbor2.dumps(value) == self.stream.getvalue()[start:self.stream.tell()], 401)
+            return value
+        except Exception:
+            raise Error(401) from None
 
     def finish(self):
         value = self.read()
-        require(self.offset == len(self.data) and type(value) is dict, 401)
+        require(not self.stream.read(1), 401)
         return value
 
 
@@ -84,14 +69,19 @@ class AppAttest:
         self.root = x509.load_pem_x509_certificate(Path(__file__).with_name("apple_app_attest.pem").read_bytes())
         require(self.root.fingerprint(hashes.SHA256()).hex() == ROOT_SHA256, 503)
 
-    def _extensions(self, values):
-        # Apple's validation guide names the assertion fields in camelCase.
-        # Reject incomplete or conflicting pairs, including mixed spellings.
-        for category, version in (("apple_validation_category_01", "apple_bundle_version_01"),
-                                  ("validationCategory", "bundleVersion")):
-            if category in values or version in values:
-                require(values.get(category) == 2 and values.get(version) == self.policy["build"], 401)
-        require("apple_validation_category_01" in values or "validationCategory" in values, 401)
+    def _attestation_extensions(self, values):
+        # Apple's Attestation Object Validation Guide uses a byte string
+        # containing a little-endian UInt32 even without the ED flag.
+        fields(values, "apple_validation_category_01", "apple_bundle_version_01")
+        require(values["apple_validation_category_01"] == (2).to_bytes(4, "little")
+                and values["apple_bundle_version_01"] == self.policy["build"], 401)
+
+    def _assertion_extensions(self, values):
+        # This is a distinct signed format. Do not infer alternative assertion
+        # encodings or flags from the attestation example.
+        fields(values, "validationCategory", "bundleVersion")
+        require(type(values["validationCategory"]) is int and values["validationCategory"] == 2
+                and values["bundleVersion"] == self.policy["build"], 401)
 
     def _leaf(self, chain, nonce):
         require(type(chain) is list and len(chain) == 2 and all(type(c) is bytes for c in chain), 401)
@@ -128,14 +118,16 @@ class AppAttest:
             stmt, auth = obj["attStmt"], obj["authData"]
             fields(stmt, "x5c", "receipt")
             require(obj["fmt"] == "apple-appattest" and type(stmt["receipt"]) is bytes and stmt["receipt"]
-                    and type(auth) is bytes and auth[:32] == self.rp and auth[32] & 0xc0 == 0xc0
+                    and type(auth) is bytes and auth[:32] == self.rp and auth[32] in (0x40, 0xc0)
                     and auth[33:37] == bytes(4) and auth[37:53] == b"appattest" + bytes(7)
                     and auth[53:55] == b"\x00\x20", 401)
             point = self._leaf(stmt["x5c"], sha256(auth + request_hash).digest())
             require(key_id(point) == key and auth[55:87] == sha256(point).digest(), 401)
             tail = CBOR(auth[87:])
-            require(tail.read() == {1: 2, 3: -7, -1: 1, -2: point[1:33], -3: point[33:]}, 401)
-            self._extensions(tail.finish())
+            cose = tail.read()
+            require(cose == {1: 2, 3: -7, -1: 1, -2: point[1:33], -3: point[33:]}
+                    and all(type(cose[k]) is int for k in (1, 3, -1)), 401)
+            self._attestation_extensions(tail.finish())
             return point
         except Exception:
             raise Error(401) from None
@@ -145,10 +137,10 @@ class AppAttest:
             obj = decode(encoded)
             fields(obj, "signature", "authenticatorData")
             auth = obj["authenticatorData"]
-            require(type(auth) is bytes and auth[:32] == self.rp and auth[32] & 0xc0 == 0x80, 401)
+            require(type(auth) is bytes and auth[:32] == self.rp and auth[32] == 0x80, 401)
             public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), point)
             public.verify(obj["signature"], auth + request_hash, ec.ECDSA(hashes.SHA256()))
-            self._extensions(CBOR(auth[37:]).finish())
+            self._assertion_extensions(CBOR(auth[37:]).finish())
             return int.from_bytes(auth[33:37], "big")
         except Exception:
             raise Error(401) from None

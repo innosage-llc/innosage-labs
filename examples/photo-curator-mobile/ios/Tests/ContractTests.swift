@@ -248,6 +248,7 @@ final class ContractTests: XCTestCase {
         await app.task?.value
         XCTAssertEqual(app.connection?.scope, phone.scope)
         XCTAssertEqual(app.verificationIssue, Failure.unsupportedDevice.localizedDescription)
+        XCTAssertTrue(app.deviceUnsupported)
         XCTAssertTrue(app.serviceBlocked)
         app.start(audio: false, allowAI: true, selection: Catalog(items: [], title: "Sample"))
         XCTAssertNil(app.task)

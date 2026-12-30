@@ -48,7 +48,7 @@ struct HostedSelection: View {
             }
             items.append(item(asset, index: items.count))
         }
-        app.start(audio: false, allowAI: true, selection: Catalog(items: items, title: "\(items.count) photos"))
+        app.start(audio: false, allowAI: true, selection: Catalog(items: items, title: items.count == 1 ? "1 photo" : "\(items.count) photos"))
     }
 
     var body: some View {
@@ -56,6 +56,9 @@ struct HostedSelection: View {
             if Fixture.hosted {
                 Label("Local simulation · Generated photos", systemImage: "testtube.2")
                     .font(.headline)
+            }
+            if app.deviceUnsupported, let issue = app.verificationIssue {
+                Text(issue).accessibilityIdentifier("unsupportedDevice")
             }
             switch app.access {
             case .ask:
@@ -78,14 +81,15 @@ struct HostedSelection: View {
             }
             if app.busy && app.active == nil {
                 ProgressView("Checking access…").accessibilityIdentifier("checkingAccess")
-            } else if app.connection == nil || app.serviceBlocked || app.blockedByBalance {
+            } else if !app.deviceUnsupported && (app.connection == nil || app.serviceBlocked || app.blockedByBalance) {
                 Text(app.verificationIssue ?? "Analysis is paused. Your choices stay on this iPhone. Try again later.")
                     .foregroundStyle(Color.curatorSupportingText)
                 Button("Check again") { app.verifyInstallation() }
                     .frame(minHeight: 44).accessibilityIdentifier("retryAccess")
             }
             if !selected.isEmpty {
-                Text("Analyze sends small previews and capture times for these \(selected.count) photos to InnoSage and OpenAI. InnoSage pays. Originals, filenames, locations and audio stay here.")
+                let count = selected.count == 1 ? "1 photo" : "\(selected.count) photos"
+                Text("Analyze sends small previews and capture times for \(count) to InnoSage and OpenAI. InnoSage pays. Originals, filenames, locations and audio stay here.")
                     .accessibilityIdentifier("reviewConsent")
                 Text("Faces and text may be visible. Temporary previews expire on the service within 30 minutes. OpenAI may retain content for up to 30 days.")
                     .font(.footnote).foregroundStyle(Color.curatorSupportingText)

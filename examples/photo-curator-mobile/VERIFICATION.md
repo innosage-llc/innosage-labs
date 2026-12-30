@@ -44,9 +44,10 @@ same entry point for this example.
   development. It omits the native app and v2.1 regression gate.
 - Read `summary.json`, the five comparison JSON files, `desktop-health.json`
   and each `ios/<size>/` receipt, test count and walkthrough captures. Both
-  configured sizes must include hosted.json and eight hosted captures.
+  configured sizes must include hosted.json and eleven hosted captures.
   The hosted test starts without Photos permission, grants it through the
-  system sheet, selects similar photos while verification runs and checks
+  system sheet and checks that both first-row choices are visible and
+  accessible without scrolling. It selects similar photos while verification runs and checks
   Analyze, shortlist, comparison, swap and relaunch. It waits for a loaded
   system share action without sending and
   checks the file handed to UIKit against the generated a002 JPEG by

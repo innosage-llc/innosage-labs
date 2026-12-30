@@ -17,6 +17,7 @@ Install the [pinned Python dependencies](backend/requirements.txt) from their or
 | Dependency | License or terms |
 | --- | --- |
 | [OpenAI Codex SDK and bundled CLI](https://github.com/openai/codex) | Apache-2.0, see upstream third-party notices |
+| [cbor2](https://github.com/agronholm/cbor2) | MIT |
 | [cryptography](https://cryptography.io/) | Apache-2.0 OR BSD-3-Clause |
 | [Pillow](https://github.com/python-pillow/Pillow) | MIT-CMU |
 | [Pydantic](https://github.com/pydantic/pydantic) | MIT |

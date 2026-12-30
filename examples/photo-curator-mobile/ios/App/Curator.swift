@@ -56,6 +56,7 @@ import AVKit
     private let requestJob: JobRequest
     private let bootstrap: @MainActor (Connection?) async throws -> Connection
     private(set) var verificationIssue: String?
+    private(set) var deviceUnsupported = false
     private let persistConnection: @MainActor (Connection) throws -> Void
     private let requestService: @MainActor (API) async throws -> ServiceStatus?
     private let requestBudget: @MainActor (API) async throws -> Budget
@@ -248,6 +249,7 @@ import AVKit
     func verifyInstallation() {
         guard sceneActive, loaded, !busy else { return }
         verificationIssue = nil
+        deviceUnsupported = false
         serviceChecked = false
         perform {
             do {
@@ -268,7 +270,10 @@ import AVKit
                 self.grants.removeAll()
                 self.serviceChecked = false
                 self.connection?.budget = nil
-                if case Failure.unsupportedDevice = error {
+                if case Failure.registrationFailed = error {
+                    self.verificationIssue = Failure.registrationFailed.localizedDescription
+                } else if case Failure.unsupportedDevice = error {
+                    self.deviceUnsupported = true
                     self.verificationIssue = Failure.unsupportedDevice.localizedDescription
                 } else if case Failure.http(401) = error {
                     self.verificationIssue = Failure.http(401).description(hosted: true)

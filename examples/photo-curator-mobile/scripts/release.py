@@ -224,7 +224,7 @@ def inspect_app(app, values, artwork):
             and len(privacy["NSPrivacyCollectedDataTypes"]) >= 3, "privacy manifest")
     binary = (app / info["CFBundleExecutable"]).read_bytes()
     require(not any(x in binary for x in (b"-weekend-fixture", b"-hosted-review-fixture", b"simulator-signing-fixture",
-                                           b"/v3/invite/claim", b"Use simulator code", b"OPENAI_API_KEY",
+                                           b"attestation-failure-once", b"/v3/invite/claim", b"Use simulator code", b"OPENAI_API_KEY",
                                            b"BEGIN PRIVATE KEY", b"sk-proj-")), "release isolation")
     require(not any(p.suffix.lower() in (".pem", ".p8", ".p12", ".env", ".sqlite", ".key")
                     or p.name in ("pair.json", ".env", "service.json") for p in app.rglob("*")), "resources")

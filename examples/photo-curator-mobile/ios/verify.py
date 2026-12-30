@@ -328,8 +328,10 @@ def hosted_journey(scratch, evidence, fixture, suite, source, accessibility):
     original = (scratch.parent / "media" / "IMG_0002.jpg").read_bytes()
     with hosted(folder, interrupt=True, unavailable_first=True) as (endpoint, counts, registry, workers):
         (fixture() / "hosted.json").write_text(json.dumps(endpoint))
+        failure = fixture() / "attestation-failure-once"
+        failure.touch()
         bundle, passed = suite("HostedReview", "-only-testing:WeekendJourney/JourneyTests/testHostedSelectionToShare")
-        if passed != 1 or counts != dict(unavailable=1, claims=1, creates=1, uploads=2, interrupted=1, simulatedCalls=1,
+        if failure.exists() or passed != 1 or counts != dict(unavailable=1, claims=1, creates=1, uploads=2, interrupted=1, simulatedCalls=1,
                                          deletes=1, revokes=1, replacements=1):
             raise GateError("Hosted review must reconcile without a duplicate charge")
         ledger = workers["a"].ledger
@@ -347,7 +349,8 @@ def hosted_journey(scratch, evidence, fixture, suite, source, accessibility):
         check_hosted_share(shared, original)
         receipt_path.unlink()
         (fixture() / "hosted.json").unlink()
-    screenshots(bundle, folder, evidence, ("28-photos", "29-selection", "30-permission", "31-interruption",
+    screenshots(bundle, folder, evidence, ("28-photos", "28a-system-permission", "28b-grid", "28c-first-selection",
+                                           "29-selection", "30-permission", "31-interruption",
                                            "32-result", "33-compare", "34-reopened", "35-share"))
     attachments = folder / "attachments"
     times, = [json.loads((attachments / item["exportedFileName"]).read_bytes())
@@ -357,8 +360,8 @@ def hosted_journey(scratch, evidence, fixture, suite, source, accessibility):
             or not all(type(t) is int and t > 0 for t in times.values())):
         raise GateError("Missing hosted timings")
     if source != hosted_source():
-        raise GateError("Hosted source changed during verification")
-    receipt = dict(counts, firstRunPhotos="system permission", proof="simulator signature", **times, **source, maximumText=accessibility, provider="simulated", transport="pinned loopback TLS",
+        raise GateError("Gate stopped. Hosted source changed during verification")
+    receipt = dict(counts, unregisteredKeyRecovery="selection retained", firstRunPhotos="system permission", proof="simulator signature", **times, **source, maximumText=accessibility, provider="simulated", transport="pinned loopback TLS",
                    selection=2, personalKeys=0, share="visible system actions, no destination",
                    sharedFixtures=shared, serverData="erased")
     (evidence / "hosted.json").write_text(json.dumps(receipt, indent=2) + "\n")

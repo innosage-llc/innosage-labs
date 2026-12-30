@@ -13,7 +13,7 @@ authorization. Do not run its production entry point until those gates pass.
   path and exclusivity gates in HOSTED_DEPLOYMENT.md. No request or response
   body, Authorization, invitation, network metadata or user media may be
   logged, cached, sent to telemetry, buffered persistently, or redirected.
-  Bound request size at 5 MiB (512 bytes for challenges, 33 KiB for registration);
+  Bound request size at 5 MiB (512 bytes for challenges and reconciliation, 33 KiB for registration);
   terminate unsupported/chunked requests safely. TLS must use ordinary trusted
   certificate verification on the iPhone. No browser origins/CORS.
 - Gateway is stateless with respect to media, jobs, and provider keys. It holds
@@ -43,7 +43,7 @@ authorization. Do not run its production entry point until those gates pass.
   transmitting anything. Obtain certificate-only files from the approved
   worker operator, never the combined identity.pem (contains private key).
 - Gateway uses only /v1/v2 job, evidence, action, export, delete, revoke,
-  budget routes and the two [device proof endpoints](../contracts/HOSTED.md) plus bounded authenticated
+  budget routes and the three [device proof endpoints](../contracts/HOSTED.md) plus bounded authenticated
   GET /v3/service. Both the gateway and worker reject /v3/credentials and
   /v3/funding before reading a body. Self-host settings are separate.
 
@@ -149,6 +149,9 @@ worker access. Reject any changed binding or occupied slot before first release.
 Run `serve` only after separate network and credential approvals. Preserve
 the exact signed request headers, raw body and path through the proxy and
 bound anonymous bootstrap requests at ingress. Never log these inputs.
+On loss of a registration response, reconciliation reports whether the same
+installation was recorded and invalidates late submissions. It cannot
+reactivate an installation, issue an access credential or grant a budget.
 One verified installation consumes one isolated worker. A fresh assertion
 can finish that worker's activation after an interrupted reply. Three
 installations are supported. A reinstall, lost key or revoked worker cannot

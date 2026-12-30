@@ -126,7 +126,8 @@ def hosted(root, *, interrupt=False, project_cents=500, reviewer=None, unavailab
         result = final(**params)
         for choice in result["decisions"]:
             choice["pick"] = choice["asset"] == "a001"
-            choice["reason"] = "Simulated pick for the local comparison."
+            choice["reason"] = ("Simulated pick. The face appears sharper." if choice["pick"] else
+                                "Simulated alternative. The face appears blurred.")
         return result
 
     class InterruptedReply(GatewayHandler):

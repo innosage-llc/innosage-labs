@@ -19,6 +19,20 @@ See #398 and #407–#411.
    the review and share the selected local photo. No extra inference is
    required. Delete a review or revoke the installation from Privacy.
 
+### Check compatibility before offering the build
+
+Installation still permits iOS 18. Hosted analysis requires an iPhone
+with App Attest and iOS 27 or later for signed distribution and build
+evidence. The app explains this on opening an unsupported device, keeps
+photo selection and saved picks available and disables Analyze.
+
+Use an authorized, nonpersonal group-level check to confirm compatibility
+before distribution. If coverage is unknown or a device is older, hold
+the group rollout and check whether an ordinary iOS update is possible.
+Keep the existing group and the separate self-hosted path intact. Escalate
+any remaining incompatibility before release. A software update alone
+cannot prove the build or group.
+
 ### Before any paid use
 
 Require [signed installation evidence](contracts/HOSTED.md) and separately

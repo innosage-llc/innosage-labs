@@ -1,7 +1,7 @@
 import Foundation
 
 enum Failure: Error, LocalizedError {
-    case insufficientFrames, missingBudget, clock, unsupportedDevice
+    case insufficientFrames, missingBudget, clock, unsupportedDevice, registrationFailed
     case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
     case http(Int)
     var ambiguousHostedResponse: Bool {
@@ -16,8 +16,8 @@ enum Failure: Error, LocalizedError {
             case .http(401), .http(410): return "Access could not be verified. Check for a TestFlight update and try again."
             case .disconnected: return "Check your internet connection. Your saved choices stay on this iPhone."
             case .http(429): return "New AI work is paused. Check the service later. Your saved choices remain available."
-            case .missingBudget: return "The InnoSage service couldn’t be confirmed. Check AI Service before continuing. You can still share saved choices or cancel."
-            case .http(403): return "InnoSage couldn’t confirm your review permission. Check AI Service before continuing."
+            case .missingBudget: return "The InnoSage service couldn’t be confirmed. Return to Choose photos and check access again. You can still share saved choices or cancel."
+            case .http(403): return "InnoSage couldn’t confirm your review permission. Return to Choose photos and check access again."
             default: break
             }
         }
@@ -25,7 +25,8 @@ enum Failure: Error, LocalizedError {
     }
     var errorDescription: String? {
         switch self {
-        case .unsupportedDevice: "Analysis requires an iPhone with iOS 27 or later and App Attest. You can still choose photos."
+        case .registrationFailed: "This iPhone couldn’t finish verification. Check again. Your selection stays here."
+        case .unsupportedDevice: "Analysis needs iOS 27 or later and App Attest. Check for a software update. You can still choose photos and view saved picks here."
         case .insufficientFrames: "The requested frames repeat or fall outside this clip. Cancel the review to stop and keep any verified picks."
         case .clock: "The code time doesn’t match this iPhone. Check Date & Time on both devices, then try again."
         case .missingBudget: "Update Photo Curator on your Mac to confirm permissions and limits. You can still share saved choices or cancel."

@@ -57,6 +57,11 @@ final class JourneyTests: XCTestCase {
         let button = app.buttons["choosePhotos"]
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         XCTAssertTrue(button.isEnabled)
+        let unsupported = app.staticTexts["unsupportedDevice"]
+        XCTAssertTrue(unsupported.waitForExistence(timeout: 10))
+        XCTAssertTrue(unsupported.label.contains("iOS 27"))
+        XCTAssertFalse(app.buttons["retryAccess"].exists)
+        capture("unsupported-device")
         XCTAssertFalse(app.buttons["analyze"].isEnabled)
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         XCTAssertFalse(app.buttons["scan"].exists)
@@ -266,20 +271,41 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(permission.waitForExistence(timeout: 12), "Expected first-run Photos permission")
         // SpringBoard initially exposes the buttons while expanding its photo preview.
         XCTAssertEqual(permission.label, "Allow Full Access")
-        capture("system-photos-permission")
+        capture("28a-system-permission")
         let button = permission.frame
         XCTAssertFalse(button.isEmpty)
         permission.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(permission.waitForNonExistence(timeout: 10))
         let first = app.buttons["choose-Curator-A.jpg"]
         let second = app.buttons["choose-Curator-B.jpg"]
-        scrollTo(first)
+        // No scroll or navigation here. Returning from the permission prompt must
+        // put the first row in view, including at the largest Dynamic Type size.
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        capture("28b-grid")
+        let navigation = app.navigationBars.firstMatch
+        for photo in [first, second] {
+            XCTAssertTrue(photo.isHittable)
+            XCTAssertFalse(photo.isSelected)
+            XCTAssertGreaterThanOrEqual(photo.frame.minY, navigation.frame.maxY)
+            XCTAssertLessThanOrEqual(photo.frame.maxY, app.frame.maxY)
+        }
         first.tap()
         XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(second.isSelected)
+        capture("28c-first-selection")
         let retry = app.buttons["retryAccess"]
         scrollTo(retry)
         XCTAssertFalse(app.buttons["analyze"].isEnabled)
         capture("29-selection")
+        retry.tap()
+        let failed = app.staticTexts["This iPhone couldn’t finish verification. Check again. Your selection stays here."]
+        XCTAssertTrue(failed.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["analyze"].isEnabled)
+        // A lazy grid can release off-screen items while the error is visible.
+        scrollTo(first, towardTop: true)
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(second.isSelected)
+        scrollTo(retry)
         retry.tap()
         scrollTo(second, towardTop: true)
         XCTAssertTrue(app.descendants(matching: .any)["checkingAccess"].exists)

@@ -393,7 +393,9 @@ struct ReviewScreen: View {
                     }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
                     let videos = job.decisions.filter { review.catalog[$0.id]?.asset.kind == .video }.count
-                    Text(Endpoint.internalBuild ? "\(job.picks.count) picked · \(job.decisions.count - job.picks.count) alternatives" :
+                    let others = job.decisions.count - job.picks.count
+                    let alternatives = others == 1 ? "1 alternative" : "\(others) alternatives"
+                    Text(Endpoint.internalBuild ? "\(job.picks.count) picked · \(alternatives)" :
                          "\(job.reviewed - videos) photos · \(videos) videos · \(Set(job.decisions.map(\.event)).count) events")
                         .font(.subheadline.weight(.medium)).foregroundStyle(Color.curator)
                 }.frame(minHeight: 44).accessibilityIdentifier("verification")

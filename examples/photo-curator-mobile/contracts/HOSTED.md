@@ -20,6 +20,16 @@ chain, validity, nonce, RP ID, production AAGUID, credential and public key,
 then each signature and increasing counter. The opaque fraud receipt is
 neither an authorization signal nor sent for risk scoring.
 
+Apple’s [structural example](https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide)
+contains credential data and an extension dictionary with flag byte 0x40,
+a four-byte little-endian category and a string version. The server accepts
+0x40 or the explicit credential-plus-extension flags 0xc0 only with both
+named, signed fields present. The published OS example itself is expired
+and ineligible. The assertion check is independent and requires the
+extension flag 0x80, integer `validationCategory` and string `bundleVersion`
+under the validation guide. Actual TestFlight assertions require physical
+verification. Keep access closed if the layout differs.
+
 App Attest verifies the installation. A person's group membership remains unknown. Separately
 verify an Internal Only build and the [approved manual group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
 Keep service and spend closed if the origin, build or audience cannot be bounded.
@@ -33,10 +43,18 @@ Keep service and spend closed if the origin, build or audience cannot be bounded
    `attestation` (standard base64). The client data hash is SHA-256 over
    ASCII lines `photo-curator-v1`, `register`, key, challenge with LF
    separators and no final LF. Success returns only `registered: true`.
-   If the reply is lost, check registration with the saved key before any retry.
-   If Apple cannot attest that key again and registration is absent, access
-   stays closed. Investigate under a separate recovery approval. Never
-   silently rotate keys or free a consumed slot.
+   Persist the pending key and nonce before attesting. For
+   [serverUnavailable](https://developer.apple.com/documentation/devicecheck/dcerror-swift.struct/serverunavailable)
+   retry only with the same key and client data hash during that challenge’s
+   lifetime. Discard an expired, never-submitted attempt or a definitively
+   failed unregistered key per [Apple guidance](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity).
+   Before sending registration, persist the key, nonce and uncertain state.
+   On interruption or a lost reply, POST `/v3/device/reconcile` with that
+   `key` and `challenge`. This neither issues access nor performs analysis.
+   It serializes with registration, invalidates any late submission and
+   reports `registered` including revoked installations. Only a confirmed
+   negative permits starting over. An unavailable reconciliation preserves
+   the original state. Never rotate a registered key or free a consumed slot.
 3. Obtain a new challenge per service, budget, review, export, delete or
    revoke request. Send the key ID as a Bearer alias, `X-Curator-Settings: 1`,
    `X-Curator-Challenge`, `X-Curator-Body` (lowercase hex SHA-256 of exact

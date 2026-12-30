@@ -1,5 +1,6 @@
 """Offline DeviceCheck wire and concurrency checks with ephemeral synthetic signers."""
 import base64
+import cbor2
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -22,7 +23,11 @@ from fixtures.hosted import POLICY, SimulatedPhone, SimulatorProof, hosted
 
 def cbor(value):
     def header(tag, count):
-        return bytes([tag * 32 + count]) if count < 24 else bytes([tag * 32 + 25]) + count.to_bytes(2, "big")
+        if count < 24:
+            return bytes([tag * 32 + count])
+        if count <= 255:
+            return bytes([tag * 32 + 24, count])
+        return bytes([tag * 32 + 25]) + count.to_bytes(2, "big")
     if type(value) is int:
         return header(0, value) if value >= 0 else header(1, -1 - value)
     if type(value) is bytes:
@@ -59,16 +64,16 @@ class AppleEvidence(unittest.TestCase):
         self.ca = ec.generate_private_key(ec.SECP384R1())
         self.verifier.root = cert("Test root", self.ca)
         self.signer = ec.generate_private_key(ec.SECP256R1())
-        self.properties = {"apple_validation_category_01": 2, "apple_bundle_version_01": "1"}
+        self.properties = {"apple_validation_category_01": bytes.fromhex("02000000"), "apple_bundle_version_01": "1"}
 
     def attestation(self, *, properties=None, rp=None, aaguid=None, counter=0, ca=True, expired=False,
-                    point=None, flags=0xc0):
+                    point=None, flags=0xc0, wire=None):
         issuer = cert("Intermediate", self.signer, self.verifier.root, self.ca, ca=ca)
         point = point or self.phone.point
         auth = ((rp or self.verifier.rp) + bytes([flags]) + counter.to_bytes(4, "big")
                 + (aaguid or b"appattest" + bytes(7)) + b"\x00\x20" + sha256(point).digest()
                 + cbor({1: 2, 3: -7, -1: 1, -2: point[1:33], -3: point[33:]})
-                + cbor(self.properties if properties is None else properties))
+                + (wire if wire is not None else cbor(self.properties if properties is None else properties)))
         leaf = cert("Credential", self.phone.private, issuer, self.signer,
                     sha256(auth + self.request).digest(), ca=False, expired=expired)
         chain = [item.public_bytes(serialization.Encoding.DER) for item in (leaf, issuer)]
@@ -89,15 +94,36 @@ class AppleEvidence(unittest.TestCase):
             self.verifier.attest(self.phone.key, evidence, bytes(32))
         with self.assertRaises(Error):
             self.verifier.attest(SimulatedPhone().key, evidence, self.request)
-        for change in (dict(ca=False), dict(expired=True), dict(counter=1), dict(flags=0x40),
+        for change in (dict(ca=False), dict(expired=True), dict(counter=1), dict(flags=0x80), dict(flags=0x41),
                        dict(rp=bytes(32)), dict(aaguid=b"appattestdevelop"), dict(point=SimulatedPhone().point)):
             with self.subTest(change=change.keys()), self.assertRaises(Error):
                 self.verifier.attest(self.phone.key, self.attestation(**change), self.request)
 
+    def test_validation_guide_layout_with_synthetic_testflight_identity(self):
+        # Fixed bytes, independent of the fixture serializer, derived from Apple's
+        # Attestation Object Validation Guide. No reference credentials are trusted.
+        prefix = bytes.fromhex(
+            "a2776170706c655f62756e646c655f76657273696f6e5f30316131"
+            "781c6170706c655f76616c69646174696f6e5f63617465676f72795f3031")
+        wire = prefix + bytes.fromhex("4402000000")
+        self.assertEqual(cbor2.loads(wire), self.properties)
+        proof = self.attestation(flags=0x40, wire=wire)
+        self.assertEqual(self.verifier.attest(self.phone.key, proof, self.request), self.phone.point)
+        for invalid in (prefix + bytes.fromhex("4401000000"), prefix + bytes.fromhex("4400000002"),
+                        prefix + b"\x41\x02", prefix + b"\x02", wire + b"\xa0",
+                        b"\xa3" + wire[1:] + wire[27:], cbor2.dumps(dict(validationCategory=2, bundleVersion="1")),
+                        cbor2.dumps(self.properties | dict(apple_bundle_version_01="1.0")),
+                        cbor2.dumps(self.properties | dict(apple_validation_category_01=b"\x04\0\0\0"))):
+            with self.subTest(length=len(invalid)), self.assertRaises(Error):
+                self.verifier.attest(self.phone.key, self.attestation(flags=0x40, wire=invalid), self.request)
+
     def test_distribution_version_and_assertion_binding(self):
         correct = dict(validationCategory=2, bundleVersion="1")
-        for properties in (correct, self.properties):
-            self.assertEqual(self.verifier.assertion(self.phone.point, self.assertion(properties), self.request), 3)
+        self.assertEqual(self.verifier.assertion(self.phone.point, self.assertion(correct), self.request), 3)
+        with self.assertRaises(Error):
+            self.verifier.assertion(self.phone.point, self.assertion(self.properties), self.request)
+        with self.assertRaises(Error):
+            self.verifier.assertion(self.phone.point, self.assertion(correct | dict(validationCategory=b"\2\0\0\0")), self.request)
         for bad in ({}, dict(validationCategory=2), dict(bundleVersion="1"), correct | dict(bundleVersion=1),
                     correct | dict(bundleVersion="10"), correct | dict(validationCategory=4),
                     self.properties | dict(validationCategory=1, bundleVersion="1")):
@@ -105,7 +131,7 @@ class AppleEvidence(unittest.TestCase):
                 self.verifier.attest(self.phone.key, self.attestation(properties=bad), self.request)
             with self.assertRaises(Error):
                 self.verifier.assertion(self.phone.point, self.assertion(bad), self.request)
-        for message, flags in ((self.request, 0), (bytes(32), 0x80)):
+        for message, flags in ((self.request, 0), (self.request, 0x40), (self.request, 0xc0), (bytes(32), 0x80)):
             with self.assertRaises(Error):
                 self.verifier.assertion(self.phone.point, self.assertion(correct, flags), message)
 
@@ -179,6 +205,33 @@ class InstallationAccess(unittest.TestCase):
                 resumed.authenticate(*self.signed(self.phone))
             with self.assertRaises(Error):
                 target.call("GET", "/v2/budget", token)
+        self.assertEqual(self.counts["simulatedCalls"], 0)
+
+    def test_reconciliation_serializes_with_a_late_or_lost_registration(self):
+        def register(payload):
+            try:
+                return self.gateway.register(**payload)
+            except Error as error:
+                return error.code
+        def reconcile(payload):
+            return self.gateway.reconcile(payload["key"], payload["challenge"])
+
+        cancelled = self.registration(self.phone)
+        self.assertEqual(reconcile(cancelled), {"registered": False})
+        self.assertEqual(register(cancelled), 401)
+        late = self.registration(self.phone)
+        with ThreadPoolExecutor(2) as pool:
+            pending = pool.submit(register, late)
+            negative = pool.submit(reconcile, late)
+            observed = negative.result()
+            self.assertEqual(observed, {"registered": pending.result() == {"registered": True}})
+        if not observed["registered"]:
+            late = self.registration(self.phone)
+            self.assertEqual(register(late), {"registered": True})
+        self.assertEqual(reconcile(late), {"registered": True})
+        self.gateway.revoke("a")
+        self.assertEqual(reconcile(late), {"registered": True})
+        self.assertEqual(self.gateway.db.execute("SELECT sum(consumed) FROM slots").fetchone(), (1,))
         self.assertEqual(self.counts["simulatedCalls"], 0)
 
     def test_revocation_survives_pre_activation_and_a_lost_reply(self):

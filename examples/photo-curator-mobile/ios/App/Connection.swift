@@ -120,7 +120,7 @@ struct API {
             pin = loop.pin
         }
         #endif
-        let v3 = [DeviceAccess.challengePath, DeviceAccess.registerPath, "/v3/service", "/v3/credentials", "/v3/funding"]
+        let v3 = [DeviceAccess.challengePath, DeviceAccess.registerPath, DeviceAccess.reconcilePath, "/v3/service", "/v3/credentials", "/v3/funding"]
         guard path.hasPrefix("/v1/") || path.hasPrefix("/v2/") || v3.contains(path), !path.contains(".."), !path.contains("//"),
               let url = URL(string: base.absoluteString + path), url.host == base.host, url.port == base.port,
               url.query == nil, url.fragment == nil else { throw Failure.unsafe }
@@ -144,7 +144,7 @@ struct API {
             if let token {
                 request = try await DeviceAccess.signed(request, key: token, path: path, endpoint: endpoint)
             } else {
-                guard method == "POST", [DeviceAccess.challengePath, DeviceAccess.registerPath].contains(path)
+                guard method == "POST", [DeviceAccess.challengePath, DeviceAccess.registerPath, DeviceAccess.reconcilePath].contains(path)
                 else { throw Failure.unsafe }
             }
         }

@@ -2,13 +2,28 @@ import Foundation
 import CryptoKit
 import DeviceCheck
 
-/// Only the public key identifier and a local library scope live here.
+/// Store only the public key ID, local scope and short-lived registration state.
 /// The App Attest private key never leaves the device's protected hardware.
 enum DeviceAccess {
     struct Challenge: Codable { let challenge: String; let registered: Bool }
     struct Registration: Encodable { let key, challenge, attestation: String }
     static let challengePath = "/v3/device/challenge"
     static let registerPath = "/v3/device/register"
+    static let reconcilePath = "/v3/device/reconcile"
+
+    enum State: Codable {
+        case empty
+        case generated(Connection)
+        case pending(Connection, challenge: String, issued: Date)
+        case registering(Connection, challenge: String)
+        case registered(Connection)
+        case revoked
+
+        var connection: Connection? {
+            if case .registered(let phone) = self { return phone }
+            return nil
+        }
+    }
 
     private static func file() throws -> URL {
         var directory = URL.applicationSupportDirectory.appending(path: "Installation", directoryHint: .isDirectory)
@@ -25,18 +40,29 @@ enum DeviceAccess {
             let saved = try Keychain.read()
             return saved?.endpoint.hosted == true ? nil : saved
         }
-        let url = try file()
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let data = try Data(contentsOf: url)
-        guard !data.isEmpty else { return nil } // Locally revoked, never silently replace the key.
-        let saved = try JSONDecoder().decode(Connection.self, from: data)
-        guard saved.endpoint.hosted, Wire.base64URL43(saved.token) else { throw Failure.storage }
-        return saved
+        return try load().connection
     }
 
-    static func clear() throws {
-        try Data().write(to: file(), options: [.atomic, .completeFileProtection])
+    private static func load() throws -> State {
+        let url = try file()
+        guard FileManager.default.fileExists(atPath: url.path) else { return .empty }
+        let data = try Data(contentsOf: url)
+        guard !data.isEmpty else { return .revoked }
+        let state = try JSONDecoder().decode(State.self, from: data)
+        switch state {
+        case .generated(let phone), .pending(let phone, _, _), .registering(let phone, _), .registered(let phone):
+            guard phone.endpoint.hosted, phone.endpoint.origin == Endpoint.hostedOrigin,
+                  phone.endpoint.mode == .live, Wire.base64URL43(phone.token) else { throw Failure.storage }
+        case .empty, .revoked: break
+        }
+        return state
     }
+
+    private static func save(_ state: State) throws {
+        try JSONEncoder().encode(state).write(to: file(), options: [.atomic, .completeFileProtection])
+    }
+
+    static func clear() throws { try save(.revoked) }
 
     static func hash(_ parts: [String]) -> Data {
         Data(SHA256.hash(data: Data((["photo-curator-v1"] + parts).joined(separator: "\n").utf8)))
@@ -52,7 +78,94 @@ enum DeviceAccess {
         return key.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + "="
     }
 
-    static func bootstrap(_ existing: Connection?) async throws -> Connection {
+    /// Persist the challenge before asking Apple, then mark the registration
+    /// uncertain before the first write to the gateway. Never retry that POST.
+    @MainActor struct Enrollment {
+        let endpoint: Endpoint
+        let save: (State) throws -> Void
+        let generate: () async throws -> String
+        let challenge: (String) async throws -> Challenge
+        let attest: (String, Data) async throws -> Data
+        let register: (Registration) async throws -> Void
+        let reconcile: (String, String) async throws -> Bool
+        var now: () -> Date = Date.init
+
+        private func valid(_ issued: Date) -> Bool {
+            (0..<90).contains(now().timeIntervalSince(issued))
+        }
+
+        func run(_ state: State) async throws -> Connection {
+            try Task.checkCancellation()
+            switch state {
+            case .revoked:
+                throw Failure.http(401)
+            case .registered(let phone):
+                return phone  // Only signed requests can use a registered installation.
+            case .registering(let phone, let nonce):
+                let committed = try await reconcile(phone.token, nonce)
+                try Task.checkCancellation()
+                if committed {
+                    try save(.registered(phone))
+                    return phone
+                }
+                // A confirmed negative also fences any late registration.
+                try save(.empty)
+            case .pending(let phone, let nonce, let issued):
+                if valid(issued) { return try await submit(phone, nonce, issued) }
+                // No gateway write occurred. An expired challenge cannot be reused.
+                try save(.empty)
+            case .generated(let phone):
+                return try await begin(phone)
+            case .empty: break
+            }
+            let key = try await generate()
+            try Task.checkCancellation()
+            guard Wire.base64URL43(key) else { throw Failure.unsafe }
+            let phone = Connection(endpoint: endpoint, token: key, scope: UUID())
+            try save(.generated(phone))
+            return try await begin(phone)
+        }
+
+        private func begin(_ phone: Connection) async throws -> Connection {
+            let issued = now()
+            let first = try await challenge(phone.token)
+            try Task.checkCancellation()
+            if first.registered {
+                try save(.registered(phone))
+                return phone
+            }
+            guard valid(issued), Wire.base64URL43(first.challenge) else { throw Failure.unavailable }
+            try save(.pending(phone, challenge: first.challenge, issued: issued))
+            return try await submit(phone, first.challenge, issued)
+        }
+
+        private func submit(_ phone: Connection, _ nonce: String, _ issued: Date) async throws -> Connection {
+            let proof: Data
+            do {
+                proof = try await attest(phone.token, hash(["register", phone.token, nonce]))
+            } catch {
+                try Task.checkCancellation()
+                // Apple requires exactly the same key and clientDataHash on
+                // serverUnavailable. Other attestation failures precede any POST.
+                if (error as? DCError)?.code == .serverUnavailable { throw error }
+                try save(.empty)
+                throw Failure.registrationFailed
+            }
+            try Task.checkCancellation()
+            guard valid(issued) else {
+                try save(.empty)
+                throw Failure.unavailable
+            }
+            try save(.registering(phone, challenge: nonce))
+            try await register(Registration(key: phone.token, challenge: nonce,
+                                            attestation: proof.base64EncodedString()))
+            try Task.checkCancellation()
+            try save(.registered(phone))
+            return phone
+        }
+    }
+
+    @MainActor static func bootstrap(_ existing: Connection?) async throws -> Connection {
         guard Endpoint.internalBuild, let origin = Endpoint.hostedOrigin else { throw Failure.unsafe }
         #if DEBUG && targetEnvironment(simulator)
         guard Fixture.hosted, Fixture.isProvisioned else { throw Failure.unsupportedDevice }
@@ -60,38 +173,32 @@ enum DeviceAccess {
         guard #available(iOS 27.0, *), DCAppAttestService.shared.isSupported else { throw Failure.unsupportedDevice }
         #endif
         let endpoint = Endpoint(origin: origin, pin: "", mode: .live)
-        let phone: Connection
-        if let existing {
-            guard existing.endpoint == endpoint else { throw Failure.unsafe }
-            phone = existing
-        } else {
-            let url = try file()
-            guard !FileManager.default.fileExists(atPath: url.path) else { throw Failure.http(401) }
+        let state = try load()
+        guard existing?.scope == state.connection?.scope else { throw Failure.storage }
+        let api = API(endpoint: endpoint)
+        return try await Enrollment(endpoint: endpoint, save: save, generate: {
             #if DEBUG && targetEnvironment(simulator)
-            let key = try SimulatorSigner.create()
+            return try SimulatorSigner.create()
             #else
             let identifier = try await DCAppAttestService.shared.generateKey()
             guard let data = Data(base64Encoded: identifier), data.count == 32 else { throw Failure.unsafe }
-            let key = alias(data)
+            return alias(data)
             #endif
-            try Task.checkCancellation()
-            phone = Connection(endpoint: endpoint, token: key, scope: UUID())
-            // Commit identity before registration. Never swap keys on an ambiguous reply.
-            try JSONEncoder().encode(phone).write(to: url, options: [.atomic, .completeFileProtection])
-        }
-        let first = try await challenge(phone.token, endpoint)
-        if !first.registered {
-            let message = hash(["register", phone.token, first.challenge])
+        }, challenge: { try await challenge($0, endpoint) }, attest: { key, message in
             #if DEBUG && targetEnvironment(simulator)
-            let proof = try SimulatorSigner.attest(message)
+            return try SimulatorSigner.attest(message)
             #else
-            let proof = try await DCAppAttestService.shared.attestKey(appleKey(phone.token), clientDataHash: message)
+            return try await DCAppAttestService.shared.attestKey(appleKey(key), clientDataHash: message)
             #endif
-            let body = Registration(key: phone.token, challenge: first.challenge, attestation: proof.base64EncodedString())
-            let reply = try await API(endpoint: endpoint).send(registerPath, method: "POST", body: body)
+        }, register: { body in
+            let reply = try await api.send(registerPath, method: "POST", body: body)
             guard try Wire.decode([String: Bool].self, reply) == ["registered": true] else { throw Failure.unsafe }
-        }
-        return phone
+        }, reconcile: { key, nonce in
+            let reply = try await api.send(reconcilePath, method: "POST", body: ["key": key, "challenge": nonce])
+            let result = try Wire.decode([String: Bool].self, reply)
+            guard result.count == 1, let committed = result["registered"] else { throw Failure.unsafe }
+            return committed
+        }).run(state)
     }
 
     private static func challenge(_ key: String, _ endpoint: Endpoint) async throws -> Challenge {
@@ -131,6 +238,11 @@ enum DeviceAccess {
             return alias(Data(SHA256.hash(data: key.publicKey.x963Representation)))
         }
         static func attest(_ message: Data) throws -> Data {
+            let fault = Fixture.root.appending(path: "attestation-failure-once")
+            if FileManager.default.fileExists(atPath: fault.path) {
+                try FileManager.default.removeItem(at: fault)
+                throw DCError(.invalidKey)
+            }
             let key = try P256.Signing.PrivateKey(rawRepresentation: Data(contentsOf: file))
             return try key.publicKey.x963Representation + key.signature(for: message).derRepresentation
         }

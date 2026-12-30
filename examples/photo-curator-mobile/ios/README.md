@@ -94,10 +94,12 @@ No second analysis is needed. The shared full-resolution photo may include
 metadata. Confirm the intended recipient before sharing.
 
 The [hosted contract](../contracts/HOSTED.md) requires an iOS 27 or newer iPhone
-and signed app, distribution and build evidence. If verification fails, keep
-your selection and tap **Check again** when service returns. Check for an
-approved TestFlight update on an unsupported build. There is no code or
-billing fallback. Saved picks can be viewed offline. Delete a review or
+with App Attest and signed app, distribution and build evidence. Installation
+still supports iOS 18. If you see the compatibility message, check for an iOS
+update. You can select photos and view saved reviews while Analyze is disabled.
+For a temporary verification error, keep your selection and tap **Check again**
+when service returns. Check for an approved TestFlight update on an unsupported
+build. There is no code or billing fallback. Saved picks can be viewed offline. Delete a review or
 revoke access from Privacy before removing the app. Revocation is permanent
 for this installation and does not reset project accounting.
 
