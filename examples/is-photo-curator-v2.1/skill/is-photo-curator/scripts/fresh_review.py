@@ -92,7 +92,10 @@ def check_continuation(state, package, menu_one):
     """A consumed Help ticket stays bound to its original build. Never replay its clear."""
     origin = state['fresh_build']
     active = state.get('resume_build', origin)
-    build = installed(package)
+    try:
+        build = installed(package)
+    except (OSError, ValueError) as exc:
+        raise ValueError(REASONS['installation']) from exc
     if build == active:
         return build
     if not menu_one:

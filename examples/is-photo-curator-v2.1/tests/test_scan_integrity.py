@@ -284,7 +284,7 @@ class InstalledScan(unittest.TestCase):
         self.assertTrue(self.finish(self.menu())['completed'])
         self.assertFalse((self.rt/'recovery.instance').exists())
 
-    def test_consumed_help_request_upgrades_without_clearing_on_takeover(self):
+    def independent_review(self):
         self.url = self.launch('open', '--no-open').split('?')[0]
         def request(op, **kwargs):
             data = json.dumps(dict(action='fresh', op=op, **kwargs)).encode()
@@ -297,17 +297,9 @@ class InstalledScan(unittest.TestCase):
         grant = request('confirm', token=request('preview')['token'])
         ticket = re.search(r'--fresh-request ([a-f0-9]+)', grant['prompts'][0])[1]
         self.env = dict(self.env, PC_REVIEWER_ID='first')
-        initial = self.launch('curate', '--menu', '1', '--begin-first', '--no-open', '--fresh-request', ticket)
-        pending = self.submit(initial)
-        before = self.progress.read_bytes()
-        saved = json.loads(before)
-        data = json.loads(self.scan.read_bytes())
-        data['items'][0].update(selection=False, user_modified=True)
-        self.scan.write_text(json.dumps(data))
-        inventory = self.scan.read_bytes()
-        preview = Path(data['items'][0]['preview'])
-        picture = preview.read_bytes()
+        return self.launch('curate', '--menu', '1', '--begin-first', '--no-open', '--fresh-request', ticket)
 
+    def upgrade(self):
         # Use an actual second managed install while the previous server is alive.
         module = self.source/'scripts/app_v2.py'
         manifest = self.source/'references/runtime.sha256'
@@ -316,6 +308,47 @@ class InstalledScan(unittest.TestCase):
         manifest.write_text(manifest.read_text().replace(old, hashlib.sha256(module.read_bytes()).hexdigest()))
         self.install()
         self.env = dict(self.env, PC_REVIEWER_ID='second')
+
+    def test_completed_independent_review_denied_recheck_then_ownerless_recovery(self):
+        self.assertTrue(self.finish(self.independent_review())['completed'])
+        saved = json.loads(self.progress.read_bytes())
+        self.upgrade()
+        self.retire()
+        del self.url
+        blocked = self.menu('persistent', 1)
+        self.assertEqual(blocked['status'], 'blocked')
+        self.assertFalse(blocked['completed'] or blocked['may_finish'])
+        self.assertEqual(blocked['checkpoint']['owner'], 'unknown')
+        self.assert_recovery_page(self.recovery)
+        self.assert_recovery_page(self.launch('open', '--no-open', fault='persistent'))
+        self.assertEqual(self.launch('curation-next')['issue_source'], 'saved')
+        takeover = self.launch('curation-step', '--run', saved['run'], '--take-over', '--begin',
+                               '--no-open', fault='persistent', exit_code=1)
+        self.assertEqual(takeover['checkpoint']['owner'], 'same')
+        self.assertEqual(takeover['issue_source'], 'launcher')
+        with zipfile.ZipFile(self.launch('diagnostics')) as z:
+            trace = [json.loads(line) for line in z.read('execution-timeline.jsonl').splitlines()]
+            self.assertTrue(json.loads(z.read('run-summary.json'))['recheck_after_completion'])
+            self.assertEqual([e['scan_origin'] for e in trace if e.get('scan_origin')],
+                             ['launcher', 'open', 'launcher'])
+        result = self.menu()
+        self.assertTrue(result['completed'] and result['may_finish'])
+        self.assertEqual(result['verification']['run'], saved['run'])
+        current = json.loads(self.progress.read_bytes())
+        for k in ('submitted', 'last_receipt', 'usage_record'):
+            self.assertTrue(current[k] == saved[k], k)
+
+    def test_consumed_help_request_upgrades_without_clearing_on_takeover(self):
+        pending = self.submit(self.independent_review())
+        before = self.progress.read_bytes()
+        saved = json.loads(before)
+        data = json.loads(self.scan.read_bytes())
+        data['items'][0].update(selection=False, user_modified=True)
+        self.scan.write_text(json.dumps(data))
+        inventory = self.scan.read_bytes()
+        preview = Path(data['items'][0]['preview'])
+        picture = preview.read_bytes()
+        self.upgrade()
         self.assertEqual(self.launch('curation-next')['status'], 'version_mismatch')
         self.assert_recovery_page(self.launch('open', '--no-open'), denied=False)
         self.assert_recovery_page(self.launch('open', '--no-open', fault='persistent'))

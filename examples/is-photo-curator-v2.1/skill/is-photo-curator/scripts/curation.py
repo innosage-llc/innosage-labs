@@ -204,7 +204,7 @@ def record_scan_failure(s, issue):
     step(s, 'scan', None, None, 'error', failed=1)
     publish(s)
     try:
-        diagnostics.append(HERE, s, phase='scan', outcome='error', scan_code=issue['code'],
+        diagnostics.append(HERE, s, phase='scan', outcome='error', scan_origin='worker', scan_code=issue['code'],
                            operation=issue['operation'], scope=issue['scope'], errno=issue['errno'])
     except OSError:
         pass  # The durable progress receipt is authoritative.

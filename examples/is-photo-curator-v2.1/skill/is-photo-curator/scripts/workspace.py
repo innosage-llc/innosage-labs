@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -279,7 +280,7 @@ def _record_preflight_scan_failure(runtime, issue, expected=None):
             journal.save(runtime / 'curation-progress.json', prior)
             try:
                 diagnostics.append(
-                    runtime, prior, phase='scan', outcome='error',
+                    runtime, prior, phase='scan', outcome='error', scan_origin='launcher',
                     scan_code=clean_issue['code'], operation=clean_issue['operation'],
                     scope=clean_issue['scope'], errno=clean_issue['errno'],
                 )
@@ -488,7 +489,9 @@ def recovery_link(runtime, issue, open_browser, *, marker=False):
     prior = control.snapshot(runtime)
     instance = secrets.token_hex(16)
     locale = os.getenv('LC_ALL') or os.getenv('LC_MESSAGES') or os.getenv('LANG') or ''
-    request = dict(instance=instance, issue=issue, submitted=prior.get('submitted'),
+    submitted = prior.get('submitted')
+    request = dict(instance=instance, issue=scan_issue.clean(issue),
+                   submitted=submitted if diagnostics.number(submitted) else None,
                    zh=locale.lower().startswith('zh'))
     with staged_file(runtime / 'recovery.instance') as temp:
         temp.write_text(instance, encoding='ascii')
@@ -498,8 +501,15 @@ def recovery_link(runtime, issue, open_browser, *, marker=False):
     with proc.stdin, proc.stdout:
         print(json.dumps(request), file=proc.stdin, flush=True)
         url = proc.stdout.readline().strip()
-    if not url.startswith('http://127.0.0.1:'):
+    if not re.fullmatch(r'http://127\.0\.0\.1:[0-9]{1,5}/[A-Za-z0-9_-]{43}/', url):
         raise RuntimeError('无法打开只读选片台。 Could not open the read-only workbench.')
+    if issue and not marker:
+        try:
+            diagnostics.append(runtime, prior, phase='scan', outcome='error', scan_origin='open',
+                               scan_code=issue['code'], operation=issue['operation'],
+                               scope=issue['scope'], errno=issue['errno'])
+        except OSError:
+            pass
     if marker:
         print('WORKBENCH_URL ' + url, file=sys.stderr, flush=True)
         print('只读恢复 · Read-only recovery', file=sys.stderr)
@@ -524,7 +534,7 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                 return recovery_link(runtime, root_problem, open_browser)
             if not fresh:
                 _record_preflight_scan_failure(runtime, root_problem, expected)
-            raise scan_issue.Failure(root_problem)
+            raise scan_issue.Failure(root_problem, origin='launcher')
         unreadable_server = False
         try:
             if fresh:
@@ -1020,6 +1030,7 @@ def main():
             if control.is_superseded(state) and not getattr(args, 'take_over', False):
                 if args.command in ('curation-next', 'curation-wait'):
                     print(json.dumps(control.superseded_payload(state)))
+                    result = 0
                     return 0
                 raise control.OwnerSuperseded(
                     '本轮复核已被另一会话接管，请停止当前会话。 Stop this superseded chat.',
@@ -1029,11 +1040,13 @@ def main():
                     and scan_issue.current(runtime, state)):
                 # A read-only observer can explain an older failure before idle upgrade.
                 print(json.dumps(dict(control.follow(runtime, expected=args.run), build=build)))
+                result = 0
                 return 0
             if transfer_step and mismatch and state.get('review_schema', 1) <= 2:
                 if state.get('run') != args.run:
                     print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                           next_action=dict(type='check_workspace'))))
+                    result = 0
                     return 0
                 # Dispatch through Menu 1 without changing the original operation
                 # recorded in the diagnostic trace.
@@ -1047,6 +1060,7 @@ def main():
                                       run=state.get('run'), build=build, checkpoint=control.checkpoint_info(state),
                                       next_action=dict(type='resume_smart_review',command='curate --menu 1 --begin-first'))))
                 if args.command=='curation-next':
+                    result = 0
                     return 0
                 raise RuntimeError(UPGRADE_WAIT)
             if args.command in ('curation-begin', 'curation-submit'):
@@ -1162,11 +1176,21 @@ def main():
     except scan_issue.Failure as error:
         if runtime is not None:
             report = control.follow(runtime, expected=run)
-            if report.get('scan_issue') and not report.get('worker_busy'):
-                report['issue_source'] = 'launcher'
-                if report['checkpoint'].get('submitted') and args.command in ('curate', 'curation-step'):
+            if error.origin == 'launcher' and report.get('status') not in ('changed', 'owner_superseded'):
+                # A busy writer or pending transition can prevent persistence.
+                # A previous verification is never proof of this failed attempt.
+                report.pop('verification', None)
+                report.update(status='blocked', completed=False, may_finish=False,
+                              scan_issue=scan_issue.describe(error.issue), issue_source='launcher',
+                              instruction=scan_issue.message(error.issue))
+                if report['next_action']['type'] != 'diagnose_blocker':
+                    report['next_action'] = dict(type='diagnose_blocker')
+                report['next_action']['reasons'] = [error.issue['code']]
+                if (not report.get('worker_busy') and report['checkpoint'].get('submitted')
+                        and args.command in ('curate', 'curation-step')):
                     try:
-                        recovery_link(runtime, error.issue, False, marker=True)
+                        with startup(runtime, None):
+                            recovery_link(runtime, error.issue, False, marker=True)
                     except (OSError, ValueError, RuntimeError):
                         print('无法打开只读选片台。 Could not open the read-only workbench.', file=sys.stderr)
             print(json.dumps(report, ensure_ascii=False))
