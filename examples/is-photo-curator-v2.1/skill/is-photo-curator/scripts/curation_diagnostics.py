@@ -8,6 +8,8 @@ import subprocess
 import time
 import zipfile
 
+import scan_issue
+
 from curation_control import checkpoint_info, gap_seconds, ACTIONS, REPAIRS, snapshot, verified
 from platform_io import STATE_FILENAME, file_lock, is_link, staged_file, workspace_root
 
@@ -26,7 +28,9 @@ FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review','w
 METRICS = ('elapsed_ms','duration_ms','clip','done','total','pending','failed','batch','claimed','submitted','started_ms')
 HOST = ('input_tokens','context_tokens','context_limit','cached_tokens','compactions','inference_ms','transport_ms','render_ms','decision_ms')
 SOURCE = ('source_ms','width','height','size_bytes','sampled_frames','sheets','evidence_bytes','evidence_frames')
-METRICS += HOST + SOURCE + ('round','exit_code')
+METRICS += HOST + SOURCE + ('round','exit_code','errno')
+FIELDS.update(scan_code=(scan_issue.DENIED, scan_issue.INCOMPLETE, scan_issue.EMPTY, scan_issue.CHANGED),
+              operation=scan_issue.OPERATIONS, scope=scan_issue.SCOPES)
 FIELDS.update(codec=('h264','hevc','vp9','av1','mpeg4','prores','mjpeg'),
               effort=('minimal','low','medium','high','xhigh'),
               model=('gpt-5','gpt-5.1','gpt-5.2','gpt-5.3-codex','gpt-5.4','gemini-3-pro','gemini-3-flash'))
@@ -358,6 +362,10 @@ def recover_wait(state, events):
 def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=None):
     client = client or {}
     state = snapshot(runtime)
+    scan_error = scan_issue.current(runtime, state)
+    previous = scan_issue.clean(state.get('last_scan_issue'))
+    if scan_error:
+        state = dict(state, status='blocked', remaining={})
     events = history(runtime,state)
     recover_wait(state,events)
     agent = [r for r in events if 'command' in r]
@@ -369,7 +377,8 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
                if isinstance(r,dict) and isinstance(r.get('event'),str)
                and r['event'] in BROWSER and number(r.get('age_s'))]
     summary = {k:state[k] for k in ('desk','status') if state.get(k) in FIELDS[k]}
-    summary['counts'] = clean_counts(state.get('counts'),('photos','videos','screen','screenshots','live','uncertain'))
+    if not scan_error:
+        summary['counts'] = clean_counts(state.get('counts'),('photos','videos','screen','screenshots','live','uncertain'))
     summary['verified'] = verified(state)
     pending = clean_counts(state.get('remaining'),(*ACTIONS,*REPAIRS))
     summary['requirements_recorded'] = isinstance(state.get('remaining'),dict)
@@ -401,7 +410,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
     info = checkpoint_info(state,now)
     summary.update(auto_steps=sum(r.get('command')=='auto_step' and r.get('outcome')=='started' for r in events),
                    contact_age_s=info['contact_age_s'], owner_known=bool(state.get('review_owner')),
-                   lease_expired=info['expired'], takeovers=state.get('takeovers') if number(state.get('takeovers')) else 0,
+                   owner_epoch=info['owner_epoch'], takeovers=state.get('takeovers') if number(state.get('takeovers')) else 0,
                    last_commit_age_s=max(0,int(now-state['submitted_at'])) if state.get('submitted_at') else None,
                    overlap_s=round((state.get('media_overlap') or {}).get('seconds',0),3),
                    host_ms={k:sum(r[k] for r in agent if k in r) if any(k in r for r in agent) else None
@@ -413,6 +422,14 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
         summary['media_pending'] = True
     codes = []
     recovered = []
+    scan_details = {}
+    if scan_error:
+        codes.append(scan_error['code'])
+        scan_details['scan_issue'] = scan_issue.describe(scan_error)
+    if previous:
+        scan_details['last_scan_issue'] = scan_issue.describe(previous)
+        if not scan_error and state.get('rows', {}).get('scan', {}).get('status') == 'ready':
+            recovered.append(previous['code'])
     import review_usage
     usage = review_usage.empty()
     clip_usage = {}
@@ -424,7 +441,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
                 usage = review_usage.summary(state, data, clips=clip_usage, runtime=runtime)
             if data.get('current_round') and data.get('status') not in ('organized','adjusting'):
                 codes.append('RECOVERY_REQUIRED')
-            elif state.get('status') in ('review','blocked') and isinstance(data.get('items'),list):
+            elif not scan_error and state.get('status') in ('review','blocked') and isinstance(data.get('items'),list):
                 import workflow
                 photos = [i for i in data['items'] if i.get('kind') == 'photo']
                 if photos:
@@ -540,13 +557,15 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
                   'with curation-step --run <RUN> --begin --follow. Never reset or resubmit blindly.')
     if mismatch:
         advice = 'Check installed and deployed builds. Reopen with option 1 when idle. Preserve the current run.'
+    if scan_error:
+        advice = scan_issue.message(scan_error)
     if worker=='held':
         advice = 'A local worker lock was held at export. Follow the existing job before taking another action.'
     if build:
         env['expected_sha256'] = build['expected']
         env['actual_sha256'] = build['actual']
         env['mismatch_reasons'] = build['reasons']
-    blockers = [code for code in codes if code in ('WORKFLOW_BLOCKED','VERSION_MISMATCH','RECOVERY_REQUIRED',
+    blockers = [code for code in codes if code in (*FIELDS['scan_code'],'WORKFLOW_BLOCKED','VERSION_MISMATCH','RECOVERY_REQUIRED',
                 'PHOTO_GRID_INCOMPLETE','PHOTO_PREVIEW_INCOMPLETE','PREPARATION_INTERRUPTED','INVENTORY_UNREADABLE')]
     readme = ('# Photo Curator diagnostics\n\nLast recorded state: '+summary.get('status','unknown')+
               '\n\nFindings: '+(', '.join(codes) or 'No rule matched')+'\n\n'+advice+
@@ -580,7 +599,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
     stream = io.BytesIO()
     with zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('README.md',readme)
-        for name,data in [('diagnosis',dict(schema=2,video_performance=performance,codes=codes,advice=advice,
+        for name,data in [('diagnosis',dict(schema=2,video_performance=performance,codes=codes,advice=advice,**scan_details,
                               blockers=blockers, recovered=recovered, observations=[c for c in codes if c not in blockers])),('environment',env),
                           ('audio-report',audio_report(runtime)),('run-summary',summary),('pending-work',pending),
                           ('review-usage',usage_report),('timing-report',totals)]:

@@ -14,6 +14,7 @@ import webbrowser
 import event_desk as events
 import journal
 import review_usage
+import scan_issue
 import fresh_review
 import operations
 import video_context as context
@@ -187,10 +188,33 @@ def step(s, name, done, total, status, note='', failed=0):
     rows[name] = row
 
 
+def record_scan_failure(s, issue):
+    """Keep the last review and its lease. Only Menu 1 can revalidate it."""
+    if not s:
+        s = dict(run=secrets.token_hex(12), started=time.time(), scope='all', desk='unified',
+                 audio=control.audio_enabled(HERE), counts={}, rows={})
+    if s.get('status') == 'ready':
+        s['scan_after_ready'] = True
+        s.pop('review_owner', None)
+    s.pop('verification', None)
+    s.setdefault('rows', {})
+    s.update(status='blocked', scan_issue=scan_issue.clean(issue))
+    if os.environ.get('PC_SKILL_REVISION'):
+        s['skill_revision'] = os.environ['PC_SKILL_REVISION']
+    step(s, 'scan', None, None, 'error', failed=1)
+    publish(s)
+    try:
+        diagnostics.append(HERE, s, phase='scan', outcome='error', scan_code=issue['code'],
+                           operation=issue['operation'], scope=issue['scope'], errno=issue['errno'])
+    except OSError:
+        pass  # The durable progress receipt is authoritative.
+    return s
+
+
 def plan(s, data, view):
     scope = s['scope']
     media, extras = events.catalog(data) if data else ({}, {})
-    photos = [p for p in data.get('items', []) if p['kind']=='photo'] if scope!='videos' else []
+    photos = [p for p in data.get('items', []) if p['kind'] == 'photo' and not p.get('cleared')] if scope != 'videos' else []
     clips = vr.mixed_sources(data) if data else view['items']
     screens = set(extras.get('screen', []))
     targets = {i['id'] for i in clips if i['id'] not in screens}
@@ -220,17 +244,19 @@ def _recover_check_page(state, data):
 def inspect(s, final=False):
     """Recompute each requirement from persisted evidence, never from elapsed time."""
     data = journal.load(vr.PHOTO_STATE) if vr.PHOTO_STATE.is_file() else {}
+    if data and data.get('errors'):
+        legacy_issue = scan_issue.legacy(data, workspace_root(HERE))
+        if legacy_issue:
+            raise scan_issue.Failure(legacy_issue)
     if data and (data['status'] not in vr.EDITABLE or data.get('errors') or data.get('current_round')):
         raise ValueError('请先处理未完成的整理或扫描错误。')
-    _recover_check_page(s, data)
-    if final and s.get('fresh_build'):
-        files, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
-        if (errors or {str(p) for _, p in files} != {i['path'] for i in data['items']}
-                or not all(vr.source_current(i) for i in data['items'])):
-            raise ValueError('素材清单已改变，请用选项 1 核对本轮进度。')
     view = vr.read()
     if not data and (view.get('status')!='review' or view.get('round')):
         raise ValueError('无法读取本轮选片记录。')
+    if final and not workflow.scan.inventory_current(
+            workspace_root(HERE), (data or view)['items'], standalone=not data):
+        raise scan_issue.Failure(dict(code=scan_issue.CHANGED))
+    _recover_check_page(s, data)
     photos, clips, targets, pairs, media = plan(s, data, view)
     rows = s['rows']
     if (pending_photos(photos) or (photos and not data.get('analysis_complete'))) and not workflow.grid_current(data):
@@ -256,6 +282,8 @@ def inspect(s, final=False):
     if not media:
         rows.pop('events',None)
     if not photos and not clips and not (s['scope']=='all' and any(s['counts'].values())):
+        if data and s['scope'] == 'all':
+            raise scan_issue.Failure(dict(code=scan_issue.EMPTY))
         raise ValueError('当前范围没有可筛选的素材。')
     if clips:
         usable = {i['id']:i for i in view['items'] if i.get('analysis') and i.get('segment_plan')
@@ -585,7 +613,7 @@ def join_media(s):
         s['rows'].update(result.get('rows',{}))
 
 
-def prepare(s, reveal=None):
+def prepare(s, reveal=None, *, scanned=False):
     """Prepare local inputs once. The current assistant still authors the actual decisions."""
     root = workspace_root(HERE)
     standalone = vr.STATE.is_file() or (root.name=='独立视频' and not vr.PHOTO_STATE.exists())
@@ -595,7 +623,8 @@ def prepare(s, reveal=None):
         step(s,name,n,total,'running',note,failed)
         publish(s, n in (0,total))
     if not standalone:
-        vr.guard_parent(root.parent)
+        if not scanned:
+            vr.guard_parent(root.parent)
         if vr.PHOTO_STATE.exists():
             old = journal.load(vr.PHOTO_STATE)
             if old.get('current_round') or old['status'] not in (*vr.EDITABLE,'scanning'):
@@ -605,8 +634,13 @@ def prepare(s, reveal=None):
             scan = s['rows']['scan']
             scan['status']='ready'
             meter('poster',n,total,failed)
-        workflow.scan_workspace(progress=lambda x:meter('scan',x['done'],x['total']),
-                                poster_progress=posters, posters=event_mode(s))
+        if not scanned:
+            workflow.scan_workspace(progress=lambda x:meter('scan',x['done'],x['total']),
+                                    poster_progress=posters, posters=event_mode(s))
+        # A newly published inventory may have renumbered cells. Do not
+        # acknowledge or reuse a superseded batch number.
+        for key in ('claim', 'begun', 'sheet', 'claimed_at'):
+            s.pop(key, None)
         checkpoint(s)
         data = journal.load(vr.PHOTO_STATE)
         if data.get('errors') or data['status'] not in vr.EDITABLE:
@@ -833,6 +867,14 @@ def show_review(s):
 def resume_review(s, no_open):
     """Called under both locks. Only reuse a review whose inputs still match."""
     prior = load()
+    issue = scan_issue.current(HERE, prior)
+    last = issue or scan_issue.clean(prior.get('last_scan_issue'))
+    if last:
+        s['last_scan_issue'] = last
+        prior['last_scan_issue'] = last
+    if issue and prior.get('scan_after_ready'):
+        # Only inspect() can publish a new verification after membership checks.
+        prior['status'] = 'ready'
     if prior.get('status')=='preparing' and prior.get('remaining')=={'media':1}:
         prior['status']='review'
     if prior.get('independent_review') is True and prior.get('status')!='ready':
@@ -856,9 +898,16 @@ def resume_review(s, no_open):
             # within this run or accept a submission from the old sheet.
             # Re-preparation during the same run keeps measured history and closes
             # any explicit pause when the first new scan report is published.
-            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round', 'review_owner', 'review_contact', 'last_receipt', 'takeovers', 'usage_record'):
+            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round',
+                        'review_owner', 'review_contact', 'owner_epoch', 'superseded_owners',
+                        'last_receipt', 'takeovers', 'usage_record'):
                 if key in prior:
                     s[key] = prior[key]
+    else:
+        if prior.get('superseded_owners') and not s.get('superseded_owners'):
+            s['superseded_owners'] = list(prior['superseded_owners'])
+        if (prior.get('owner_epoch') or 0) > (s.get('owner_epoch') or 0):
+            s['owner_epoch'] = prior['owner_epoch']
     if is_link(vr.PHOTO_STATE) or is_link(vr.STATE) or (vr.PHOTO_STATE.exists() and vr.STATE.exists()):
         raise ValueError('请先核对审核记录。')
     if not vr.PHOTO_STATE.is_file():
@@ -876,7 +925,13 @@ def resume_review(s, no_open):
         return True
     if data['status'] == 'scanning':
         return False
-    if data['status'] not in vr.EDITABLE or data.get('errors'):
+    if data['status'] not in vr.EDITABLE:
+        raise ValueError('请先处理未完成的整理或扫描错误。')
+    if data.get('errors'):
+        if issue and scan_issue.legacy(data, workspace_root(HERE)):
+            # The old partial inventory cannot certify membership. Retry through
+            # the staged scanner, retaining choices for unchanged media.
+            return False
         raise ValueError('请先处理未完成的整理或扫描错误。')
     # Retire the old claim and rebuild the full inventory under a fresh run ID.
     if prior.get('scope') == 'photos' and prior.get('desk','unified') in ('unified','events'):
@@ -885,17 +940,15 @@ def resume_review(s, no_open):
         raise ValueError('另一个工作台仍在复核，请先完成或暂停该任务。')
     if prior.get('resume_preparation') or prior.get('status') == 'preparing' or (not same and not data.get('analysis_complete')):
         return False
-    paths, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
-    if errors:
-        raise ValueError('无法核对素材清单，请检查文件夹权限。')
-    if ({str(p) for _,p in paths} != {item['path'] for item in data['items']}
-            or not all(vr.source_current(item) for item in data['items'])):
-        return False
     # Re-run fast inventory refresh if older scan records still have upgradeable playable clips
     if any(i.get('kind') == 'video_unverified' and not i.get('cleared')
            and i.get('video_metadata', {}).get('has_video_stream') for i in data.get('items', [])):
         return False
     candidate = prior if same else dict(s, rows={})
+    if issue:
+        candidate.pop('scan_issue', None)
+        candidate.pop('scan_after_ready', None)
+        step(candidate, 'scan', len(data['items']), len(data['items']), 'ready')
     if not candidate.get('wait_corrected'):
         diagnostics.recover_wait(candidate,diagnostics.history(HERE,candidate))
     if candidate.get('status')=='ready':
@@ -904,7 +957,12 @@ def resume_review(s, no_open):
         candidate.pop('begun',None)
     if s.get('skill_revision'):
         candidate['skill_revision'] = s['skill_revision']
-    pending = inspect(candidate, final=True)
+    try:
+        pending = inspect(candidate, final=True)
+    except scan_issue.Failure as exc:
+        if exc.issue['code'] == scan_issue.CHANGED:
+            return False  # Menu 1 can rebuild a readable, changed inventory.
+        raise
     if candidate['status']=='blocked' or (pending and not same):
         return False
     if ('photos' in pending or 'finish' in pending) and (
@@ -916,6 +974,8 @@ def resume_review(s, no_open):
             candidate.pop(key,None)
     if candidate.get('status')=='review' and control.reviewer(candidate):
         candidate['review_owner'] = control.reviewer(candidate)
+        if not candidate.get('owner_epoch'):
+            candidate['owner_epoch'] = 1
     if not no_open:
         candidate['revealed'] = not live_progress(candidate)
     publish(candidate)
@@ -1029,7 +1089,7 @@ def measured_submission(state, batch, paid, direct=False):
 
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unified', working=None,
         review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None,
-        begin=False, begin_next=False, codex=False, allow_api_cost=False, openai_api=False):
+        begin=False, begin_next=False, codex=False, allow_api_cost=False, openai_api=False, restart_fresh=False):
     measured = codex or openai_api
     if (measured or allow_api_cost) and (codex == openai_api or (openai_api and not allow_api_cost)
                                        or command != 'curation-submit' or decisions is not None):
@@ -1038,6 +1098,8 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
         raise ValueError('请使用 curation-status --working 指定当前批次。')
     if (begin and command!='curation-step') or (begin_next and command!='curation-submit'):
         raise ValueError('参数与当前命令不匹配。')
+    if restart_fresh and (command != 'curate' or os.environ.get('PC_TAKE_OVER') != '1'):
+        raise ValueError('--restart-fresh requires curate with --take-over.')
     acquired = False
     accepted = None
     grant = os.environ.pop('PC_FRESH_START', None)
@@ -1046,22 +1108,44 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                   else file_lock(context._safe(HERE/'curation.lock')))
         with writer:
             acquired = True
-            if (HERE/'review-transition.json').exists():
-                raise ValueError('上次重置中断，请在帮助中恢复。')
             prior = load()
+            if (HERE/'review-transition.json').exists():
+                if command != 'curate' or not resume or grant or (expected and expected != prior.get('run')):
+                    raise ValueError('上次重置中断，请在帮助中恢复。')
+                # Check ownership before repairing a partially written restart.
+                # The real transfer, if requested, still happens below.
+                control.authorize(dict(prior), os.environ.get('PC_TAKE_OVER') == '1', runtime=HERE)
+                import review_help
+                review_help.recover_restart(prior)
             if grant:
                 if command != 'curate' or resume or expected:
                     raise ValueError(fresh_review.CHANGED)
                 return locked_run(command, scope, audio, no_open, pause, fresh=json.loads(grant))
+            takeover = ((command == 'curation-step' and begin) or command == 'curate') and os.environ.get('PC_TAKE_OVER') == '1'
+            if not takeover and control.is_superseded(prior):
+                raise control.OwnerSuperseded(
+                    '本轮复核已被另一会话接管，请立即停止当前会话的提交与状态修改。',
+                    control.superseded_payload(prior),
+                )
             if prior.get('clearing'):
                 if command != 'curate' or not resume or (expected and expected != prior['run']):
                     raise ValueError('请先用选项 1 接续本轮从头分析。')
-                control.authorize(prior, expected and os.environ.get('PC_TAKE_OVER') == '1')
+                if control.authorize(prior, takeover, runtime=HERE):
+                    context._write(STATE, prior)
                 fresh_review.begin(HERE, None, prior, publish)
             if expected and expected!=prior.get('run'):
                 print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                       next_action=dict(type='check_workspace'))))
                 return 0
+            if command != 'curate':
+                issue = scan_issue.current(HERE, prior)
+                replay = (command == 'curation-submit' and batch and prior.get('status') == 'blocked'
+                          and scan_issue.clean(prior.get('scan_issue'))
+                          and batch == (prior.get('last_receipt') or {}).get('number'))
+                if issue and not replay:
+                    if command == 'refresh':
+                        return 0
+                    raise scan_issue.Failure(issue)
             if prior.get('scope') == 'photos' and command != 'curate':
                 if command == 'refresh':
                     return 0
@@ -1069,10 +1153,27 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
             if command!='curate' and prior.get('runtime_sha256') not in (None, os.environ.get('PC_RUNTIME_SHA256')) and os.environ.get('PC_RUNTIME_SHA256'):
                 raise ValueError('工作台版本已变更，请用选项 1 验证本轮进度。')
             if command in ('curate','curation-step','curation-begin','curation-submit','open-curated') or working:
-                control.authorize(prior, ((command=='curation-step' and begin) or (command=='curate' and expected))
-                                  and os.environ.get('PC_TAKE_OVER')=='1')
-                if command=='curate' and prior.get('takeovers') and os.environ.get('PC_TAKE_OVER')=='1':
-                    context._write(STATE,prior)
+                changed = control.authorize(
+                    prior,
+                    takeover,
+                    runtime=HERE,
+                    allow_ready=(command == 'curate'),
+                )
+                if changed and prior:
+                    context._write(STATE, prior)
+            if restart_fresh and command == 'curate':
+                if prior.get('pipeline'):
+                    join_media(prior)
+                # Ownership is durable now. Keep the accepted run and its claim
+                # authoritative until a full staged scan succeeds.
+                vr.guard_parent(workspace_root(HERE).parent)
+                try:
+                    workflow.scan_workspace()
+                except scan_issue.Failure as exc:
+                    record_scan_failure(prior, exc.issue)
+                    raise
+                return locked_run(command, scope, audio, no_open, pause, desk, working, review_step, focus,
+                                  criterion, resume=False, accepted=accepted, restart_from=prior)
             if prior.get('pipeline') and command=='curate' and not requested(prior):
                 if (prior.get('status')=='review' and prior.get('scope')=='all' and prior.get('audio')==audio
                         and prior.get('runtime_sha256')==os.environ.get('PC_RUNTIME_SHA256')
@@ -1226,7 +1327,8 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
         return 0
 
 
-def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,review_step=None,focus=None,criterion=None,resume=False,accepted=None,fresh=None):
+def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,review_step=None,focus=None,criterion=None,resume=False,accepted=None,fresh=None,restart_from=None):
+    before_scan = None
     if command=='curate':
         now=time.time()
         root = workspace_root(HERE)
@@ -1237,22 +1339,56 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
         s=dict(run=secrets.token_hex(12), scope='all', desk=desk, audio=audio, status='preparing',
                started=now, rows={}, counts={}, folder=root.name,
                skill_revision=os.environ.get('PC_SKILL_REVISION'))
+        if restart_from is not None:
+            for key in ('owner_epoch', 'superseded_owners', 'takeovers', 'last_scan_issue'):
+                if key in restart_from:
+                    s[key] = restart_from[key]
+            if scan_issue.clean(restart_from.get('scan_issue')):
+                s['last_scan_issue'] = scan_issue.clean(restart_from['scan_issue'])
         review_usage.begin(s)
         step(s,'scan',0,0,'running')
         if fresh:
             s['review_owner'] = control.reviewer(s)
+            s['owner_epoch'] = 1
             fresh_review.begin(HERE, fresh, s, publish)
         with operations.exclusive(HERE, wait=True):
             if resume:
-                if resume_review(s,no_open):
-                    return 0
-            elif event_mode(s) and vr.PHOTO_STATE.is_file():
+                try:
+                    if resume_review(s,no_open):
+                        return 0
+                    # A second listing during staged preparation can still fail
+                    # after a successful membership check. Keep the old claim.
+                    before_scan = load()
+                    # Keep the outstanding sheet durable through an interrupted
+                    # rescan. Preparing workers never accept submissions.
+                    if before_scan.get('run') == s['run'] and before_scan.get('claim'):
+                        for key in ('claim', 'begun', 'sheet', 'claimed_at'):
+                            if key in before_scan:
+                                s[key] = before_scan[key]
+                except scan_issue.Failure as exc:
+                    saved = record_scan_failure(load() or s, exc.issue)
+                    announce_workbench(saved)
+                    if not no_open:
+                        show_review(saved)
+                    raise
+            elif restart_from is not None or (event_mode(s) and vr.PHOTO_STATE.is_file()):
                 old = journal.load(vr.PHOTO_STATE)
                 if old.get('current_round') or old.get('status') not in (*vr.EDITABLE, 'scanning'):
                     raise ValueError('请先完成上一轮整理或还原。')
             if control.reviewer(s):
                 s['review_owner'] = control.reviewer(s)
-            publish(s)
+                if not s.get('owner_epoch'):
+                    s['owner_epoch'] = 1
+            if restart_from is not None:
+                import review_help
+                photos, clips, *_ = plan(s, old, vr.mixed_view(old, verify=False))
+                if not photos and not clips and not any(s['counts'].values()):
+                    issue = scan_issue.clean(dict(code=scan_issue.EMPTY))
+                    record_scan_failure(restart_from, issue)
+                    raise scan_issue.Failure(issue)
+                review_help.commit_restart(old, s)
+            else:
+                publish(s)
             announce_workbench(s)
             diagnostics.command(HERE,'curate',time.monotonic(),None,expected=s['run'])
     else:
@@ -1304,7 +1440,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
             if not no_open and live_progress(s):
                 webbrowser.open(url+'?curating='+s['run'])
             with vp.observe(clip_reporter(s, publish) if live_progress(s) else None):
-                pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
+                pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route),
+                                scanned=restart_from is not None)
             if (resume or fresh) and not pending:
                 with operations.exclusive(HERE, wait=True):
                     pending=inspect(s,final=True)
@@ -1321,6 +1458,16 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
         acknowledge(s)
         summary(s)
         return 0
+    except scan_issue.Failure as exc:
+        if before_scan and s['rows']['scan']['status'] == 'running':
+            s = before_scan
+        record_scan_failure(s, exc.issue)
+        if accepted:
+            # The submitted decision is durable even when verification fails.
+            report = control.instruction(s)
+            print(json.dumps(dict(report, status=s['status'], accepted_batch=accepted), ensure_ascii=False))
+            return 0
+        raise
     except (Exception,KeyboardInterrupt):
         s.pop('clip', None)
         s.pop('inspecting', None)
@@ -1364,6 +1511,7 @@ if __name__=='__main__':
     parser.add_argument('--openai-api', action='store_true')
     parser.add_argument('--allow-api-cost', action='store_true')
     parser.add_argument('--resume',action='store_true')
+    parser.add_argument('--restart-fresh',action='store_true')
     parser.add_argument('--review-step')
     parser.add_argument('--focus',nargs='+')
     parser.add_argument('--criterion')
@@ -1374,7 +1522,15 @@ if __name__=='__main__':
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
                      args.review_step,args.focus,args.criterion,args.resume,args.run,args.batch,args.decisions,
-                     args.begin,args.begin_next,args.codex,args.allow_api_cost,args.openai_api))
+                     args.begin,args.begin_next,args.codex,args.allow_api_cost,args.openai_api,args.restart_fresh))
+    except control.OwnershipError as exc:
+        print(json.dumps(exc.payload, ensure_ascii=False))
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+    except scan_issue.Failure as exc:
+        print(json.dumps(control.follow(HERE), ensure_ascii=False))
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
     except (ValueError,TypeError,AttributeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

@@ -10,6 +10,7 @@ import time
 import curation as cur
 import journal
 import review_usage
+import scan_issue
 import fresh_review
 import operations
 import video_context as context
@@ -211,7 +212,11 @@ def status():
     v1_guard = active_v1_round(workspace_root(HERE))
     phase = state.get('status', 'idle')
     pending = context._safe(PENDING).exists()
-    # A repaired filesystem can be scanned again even if a previous scan recorded errors.
+    issue = scan_issue.current(HERE, state, data)
+    if issue and not (state.get('clearing') or pending or v1_guard):
+        return dict(run=state.get('run'), phase='blocked', scan_issue=scan_issue.describe(issue),
+                    can_pause=False, can_fresh=False, can_reset=False, can_undo=False,
+                    fresh_handoff=HANDOFF.status(None), recommended=False, review_summary=None)
     can_fresh = (phase in ('idle', 'ready', 'paused', 'blocked') and not pending and not v1_guard
                  and data.get('status') in vr.EDITABLE and not data.get('current_round')
                  and not context._safe(vr.STATE).exists() and not state.get('clearing'))
@@ -284,7 +289,7 @@ def capture(data):
     return dict(data=data, state=cur.load(), notes={k: read(p) for k, p in paths(data).items()})
 
 
-def write(bundle):
+def write(bundle, *, publish=False):
     data = bundle['data']
     if not editable(data):
         raise ValueError('locked')
@@ -293,7 +298,10 @@ def write(bundle):
         if note or context._safe(path).exists():
             context._write(path, note)
     context._write(vr.PHOTO_STATE, data)
-    context._write(cur.STATE, bundle['state'])
+    if publish:
+        cur.publish(bundle['state'])
+    else:
+        context._write(cur.STATE, bundle['state'])
 
 
 def inventory(data):
@@ -352,6 +360,41 @@ def revise(bundle, action):
                 item['segments'] = vr.video_segments.local_segments(item['segment_plan'])
             notes['overview-' + item['id']] = {}
             notes['speech-' + item['id']] = {}
+
+
+def commit_restart(data, state):
+    """Under the curation and operation locks, publish the new run last."""
+    before = capture(data)
+    after = dict(data=copy.deepcopy(data), notes=dict(before['notes']), state=state)
+    revise(after, 'reassess')
+    if 'video_review' in data:
+        after['data']['video_review']['revision'] = data['video_review'].get('revision', 0) + 1
+    # The rollback copy includes the new owner's fence, never the old lease.
+    context._write(PENDING, dict(before, restart_run=state['run']))
+    try:
+        write(after, publish=True)
+    except (Exception, KeyboardInterrupt):
+        write(before)
+        PENDING.unlink()
+        raise
+    PENDING.unlink()
+
+
+def recover_restart(state):
+    """Menu 1 can roll back an interrupted replacement without replaying consent."""
+    with operations.exclusive(HERE, recovering=True):
+        pending = read(PENDING)
+        replacement = pending.get('restart_run')
+        if not replacement:
+            raise ValueError('上次重置中断，请在帮助中恢复。')
+        if state.get('run') != replacement:
+            prior = pending['state']
+            live = read(vr.PHOTO_STATE)
+            if (not editable(live) or inventory(live) != inventory(pending['data'])
+                    or any(state.get(k) != prior.get(k) for k in ('run', 'review_owner', 'owner_epoch'))):
+                raise ValueError('上次重置中断，请在帮助中恢复。')
+            write(dict(pending, state=state))
+        PENDING.unlink()
 
 
 def preview(action):

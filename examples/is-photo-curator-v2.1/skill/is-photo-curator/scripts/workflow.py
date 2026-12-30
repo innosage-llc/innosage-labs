@@ -12,6 +12,7 @@ import live_covers
 import merge_review
 import operations
 import scan
+import scan_issue
 import portable_images
 from platform_io import STATE_FILENAME, WINDOWS, is_link, replace_file, workspace_root, Path
 
@@ -57,19 +58,15 @@ def scan_workspace(progress=None, poster_progress=None, posters=True):
             build_helper('preview', 'preview.swift')
         if previous and previous['status'] == 'scanning':
             previous = None
-        output = HERE / 'scan.pending.json' if previous else STATE
         if is_link(HERE / 'grids'):
             raise RuntimeError('照片网格目录不能是链接。')
-        if previous and any(scan.needs_preview(i, HERE / 'previews') for i in previous['items']):
-            # Even a complete old index may have been drawn with blank cells.
-            (HERE / 'grids' / 'index.json').unlink(missing_ok=True)
-        state = scan.scan([workspace_root(HERE)], output, HERE / 'previews', previous=previous, progress=progress)
+        rebuild = previous and any(scan.needs_preview(i, HERE / 'previews') for i in previous['items'])
+        state = scan.scan([workspace_root(HERE)], STATE, HERE / 'previews', previous=previous, progress=progress)
         if previous:
             before = {(item['id'], item.get('sha256'), item.get('kind')) for item in previous['items']}
             after = {(item['id'], item.get('sha256'), item.get('kind')) for item in state['items']}
-            if before != after:
+            if rebuild or before != after:
                 (HERE / 'grids' / 'index.json').unlink(missing_ok=True)
-            replace_file(output, STATE)
             print('已更新素材清单，沿用未变化照片的已保存选择。')
         live_covers.repair(state, STATE)
         if posters and any(item['kind'] in ('video', 'video_unverified', 'live_attachment') for item in state['items']):
@@ -256,6 +253,12 @@ def status(runtime=HERE):
     if is_link(path):
         raise ValueError('审核记录位置不能是链接。')
     run = journal.event_run(runtime)
+    import curation_control
+    issue = scan_issue.current(runtime, curation_control.snapshot(runtime))
+    if issue:
+        print(json.dumps(dict(status='blocked', analysis_complete=False, event_run=run,
+                              scan_issue=scan_issue.describe(issue)), ensure_ascii=False))
+        return
     if not path.exists():
         if run:
             print(json.dumps(dict(status='scanning', has_current_round=False, event_run=run)))
@@ -314,6 +317,11 @@ def main():
             show_checks()
         else:
             actions[args.command]()
+    except scan_issue.Failure as error:
+        import curation
+        curation.record_scan_failure(curation.load(), error.issue)
+        print(str(error), file=sys.stderr)
+        return 1
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
         print(str(error), file=sys.stderr)
         return 1

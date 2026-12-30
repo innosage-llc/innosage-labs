@@ -60,7 +60,7 @@ Run all commands through the bundled `scripts/workspace.py` targeting the user's
 
 1. Stream the foreground process and keep waiting on the SAME tool session across yields, even for an hour. Never detach and end the turn during preparation. If the handle is lost, follow [handoff and recovery](references/curation-guide.md#handoff).
 2. `--begin-first` returns the first task as soon as its evidence is ready. Local video and sound preparation can overlap photo review. Inspect streamed `PHOTO_PREVIEW` read-only. Verify the run and sheet key at begin. Submit each reviewed batch and process its successor immediately. For a wait or missing task, use `curation-step --run <RUN> --begin --follow`. Keep following through timeouts. Preserve run, scope, audio and choices.
-3. On reconnect check `curation-next` in the same folder. Match run, build, last accepted batch, owner and pending evidence before continuing. If the reviewer is different, follow the [handoff rules](references/curation-guide.md#handoff). Never synthesize heartbeat activity.
+3. On reconnect check `curation-next` in the same folder. Match run, build, last accepted batch, owner and pending evidence before continuing. Follow the 3-rule [handoff rules](references/curation-guide.md#handoff): same session or 0-progress/scan-blocked runs auto-resume immediately; if another session owns saved progress, ask the user once to **take over and resume from saved progress (default)** or **take over and restart from scratch (opt-in)** with `--take-over` (0s wait, never ask the user to wait 15 minutes); if `owner_superseded` is returned, stop immediately without mutating state. Never expose raw internal IDs or synthesize heartbeat activity.
 4. Require `completed:true`, `may_finish:true` and matching `verification.run`, `result:passed`, `pending_count:0` before reporting success. Local preparation alone cannot perform AI review.
 
 On Windows use [PowerShell launch instructions](references/platforms.md) for every command below. Use a temporary UTF-8 JSON file for decisions. The shell examples below are for macOS.
@@ -79,6 +79,8 @@ Use `audio-status` to inspect device readiness and the folder preference. Only c
   `python3 -B scripts/workspace.py --root "<FOLDER>" status`
 - **Export privacy-safe diagnostics**:
   `python3 -B scripts/workspace.py --root "<FOLDER>" diagnostics`
+
+**If scanning stops**, check `curation-next` for `scan_issue` and follow [scan recovery](references/curation-guide.md#scan-recovery). Report the operation, scope and reason in the user's language. A denied listing leaves the inventory unknown even if the workbench opened. Preserve the review and retry Option 1 only after the selected folder is readable. Never reset access or the review to fix a scan.
 
 **Option 1 — always share the workbench link in chat.** Start the command with streaming output or a short initial yield. On every new run, resume or rejoin, immediately send the exact URL after `WORKBENCH_URL` on stderr as a clickable Markdown link in a user-visible progress update, even if the browser opened automatically. Use “Watch live review” or “查看实时选片进度” for `?curating=` links. Keep the entire session path and query. Continue reviewing without waiting for a reply.
 

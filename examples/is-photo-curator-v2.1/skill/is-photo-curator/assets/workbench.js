@@ -521,7 +521,7 @@
     }
     if (model) {
       const libCount = model.counts?.library_count ?? model.counts?.keep ?? 0;
-      libCountEl.textContent = String(libCount);
+      libCountEl.textContent = model.scan_issue ? '—' : String(libCount);
       const audio = model.audio || {};
       audioBtn.disabled = !model.audio;
       audioBtn.classList.toggle('is-ready', !!audio.ready);
@@ -532,7 +532,7 @@
 
   // ── Sticky Footer (Curate Tab Only) ──
   function renderFooter() {
-    if (!model || ui.tab !== 'curate' || model.status === 'scanning' || model.status === 'not_started') {
+    if (!model || model.scan_issue || ui.tab !== 'curate' || model.status === 'scanning' || model.status === 'not_started') {
       footer.hidden = true;
       return;
     }
@@ -1657,6 +1657,7 @@
     host.querySelector('.wb-verify-link').textContent = t('查看 AI 如何给出这些建议 →', 'How AI made these suggestions →');
   }
   document.addEventListener('review-language', () => {
+    if (model?.scan_issue) return render();
     refreshVerification();
     refreshUsage();
   });
@@ -2929,6 +2930,12 @@
     syncPass();
     renderFooter();
     if (!model) return;
+    if (model.scan_issue) {
+      window.v2Library?.unmount();
+      const issue = model.scan_issue;
+      main.replaceChildren(el('div', 'wb-empty', window.reviewUsage?.t(issue.zh, issue.en) || issue.zh));
+      return;
+    }
 
     if (ui.tab === 'library') {
       window.v2Library?.mount(main, {

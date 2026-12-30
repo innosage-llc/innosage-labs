@@ -11,6 +11,7 @@ import uuid
 import journal
 import operations
 import scan
+import scan_issue
 import video_analysis
 import preview_media
 import video_segments
@@ -208,10 +209,12 @@ def prepare(progress=None, *, inspecting=None):
         if previous.get('round'):
             raise ValueError('请先还原本轮视频整理，再重新分析')
         sources = []
-        for path in sorted(workspace_root(HERE).iterdir(), key=lambda entry: entry.name.casefold()):
-            if path.suffix.lower() in scan.VIDEOS and not is_link(path) and path.is_file():
-                identifier = hashlib.sha256(os.fsencode(str(path))).hexdigest()[:20]
-                sources.append({'id': identifier, 'path': str(path)})
+        paths, errors = scan.inventory_paths([workspace_root(HERE)], standalone=True)
+        if errors:
+            raise scan_issue.Failure(errors[0])
+        for _, path in sorted(paths, key=lambda pair: pair[1].name.casefold()):
+            identifier = hashlib.sha256(os.fsencode(str(path))).hexdigest()[:20]
+            sources.append({'id': identifier, 'path': str(path)})
         state = analyze_sources(sources, previous, progress=progress)
         save_standalone(state)
         return state
@@ -299,14 +302,14 @@ def analyze_sources(sources, previous, locations=None, *, progress=None, inspect
                 raise ValueError('视频不在可复核目录内')
             info = path.stat()
             item['size'] = info.st_size
-            if (prior.get('analysis') and prior.get('sha256') and
-                    (prior.get('size'), prior.get('mtime_ns')) == (info.st_size, info.st_mtime_ns)):
+            if (prior.get('analysis') and prior.get('sha256') and prior.get('id') == item['id']
+                    and scan.source_matches(prior, path, info)):
                 digest = prior['sha256']
             else:
                 digest = journal.digest(path)
             if locations is not None and digest != source.get('sha256'):
                 raise ValueError('视频与扫描记录不符，请重新扫描')
-            item.update(sha256=digest, mtime_ns=info.st_mtime_ns)
+            item.update(sha256=digest, mtime_ns=info.st_mtime_ns, ctime_ns=info.st_ctime_ns)
             journal.check_parents(CACHE / digest / 'analysis.json')
             item['analysis'] = video_analysis.analyze(path, CACHE / digest)
             plan = video_segments.prepare(CACHE / digest, item['analysis']['duration'], digest)

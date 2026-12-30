@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 import burst_gif
 import curation_control
+import scan_issue
 import cleanup
 import feedback
 import journal
@@ -48,6 +49,14 @@ STATIC_ASSETS = frozenset({
     'feedback.css', 'feedback.js', 'feedback-picker.css', 'feedback-picker.js',
     'review-help.js', 'diagnostics.js',
 })
+
+
+def _root_readable():
+    try:
+        with os.scandir(ROOT):
+            return True
+    except OSError:
+        return False
 
 
 def video_api():
@@ -90,6 +99,10 @@ def build_workbench_payload():
     import video_context
     import video_jobs
 
+    issue = scan_issue.current(HERE, curation_control.snapshot(HERE))
+    if issue:
+        return dict(status='blocked', scan_issue=scan_issue.describe(issue),
+                    curating=journal.event_run(HERE), analysis=dict(complete=False))
     folder = ROOT.name
     v1_guard = active_v1_round(ROOT)
     scan_progress = event_desk.initial_scan()
@@ -469,9 +482,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     latest, stamp = PROGRESS_VIEW
                     return self.respond(200, dict(listening=latest == key and time.monotonic() - stamp < 12))
                 PROGRESS_VIEW = (key, time.monotonic())
+                issue = scan_issue.current(HERE, progress)
+                if issue:
+                    return self.respond(200, dict(run=key, now=time.time(), status='blocked',
+                                                  scan_issue=scan_issue.describe(issue),
+                                                  rows=dict(scan=dict(status='error', failed=1))))
                 curation.project_progress(progress)
                 progress.pop('usage_record', None)
                 progress.pop('review_owner', None)
+                progress.pop('superseded_owners', None)
                 progress.pop('last_receipt', None)
                 progress['workspace'] = str(ROOT)
                 from curation_diagnostics import video_history
@@ -605,7 +624,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             import fresh_review
             return self.respond(200, {
                 'workspace': str(ROOT), 'protocol': APP_PROTOCOL, 'revision': LOADED_REVISION, 'upgrade_key': UPGRADE_KEY,
-                'fresh_handoff': fresh_review.HANDOFF_VERSION,
+                'fresh_handoff': fresh_review.HANDOFF_VERSION, 'root_readable': _root_readable(),
             })
 
         if path.startswith(base + 'burst-gif/'):
