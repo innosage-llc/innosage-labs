@@ -885,6 +885,19 @@ def resume_review(s, no_open):
         if not same:
             raise ValueError('本轮声音范围已改变，请检查文件夹设置。')
         s['fresh_build'] = prior['fresh_build']
+        # Only Menu 1 reaches here under the curation and operation locks.
+        # Keep original consent immutable. Revalidate the managed installation
+        # before binding resumed submissions to it, never to an old begun sheet.
+        if os.environ.get('PC_INSTALLED_SKILL'):
+            build = fresh_review.check_continuation(prior, Path(os.environ['PC_INSTALLED_SKILL']), True)
+            if build['revision'] != s.get('skill_revision'):
+                raise ValueError(fresh_review.CHANGED)
+            if build != prior.get('resume_build', prior['fresh_build']):
+                prior.pop('begun', None)
+            if build != prior['fresh_build'] or prior.get('resume_build'):
+                prior['resume_build'] = build
+        if prior.get('resume_build'):
+            s['resume_build'] = prior['resume_build']
     if same:
         if 'usage_record' not in prior and prior.get('status') != 'ready':
             review_usage.begin(prior)

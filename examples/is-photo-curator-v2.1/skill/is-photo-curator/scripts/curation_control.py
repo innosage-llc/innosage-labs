@@ -387,6 +387,8 @@ def instruction(state, busy=False):
         result['instruction'] = 'Continue the review now. Only a matching verified_complete receipt finishes this run.'
     if state.get('fresh_build'):
         result['fresh_build'] = state['fresh_build']
+        if state.get('resume_build'):
+            result['resume_build'] = state['resume_build']
     if state.get('independent_review') is True and not complete:
         result['independent_review'] = True
     return result
@@ -460,6 +462,8 @@ def follow(runtime, timeout=0, expected=None, *, allow_takeover=False):
     if issue:
         state = dict(state, status='blocked', scan_issue=issue, rows={}, remaining={})
     result = instruction(state, busy)
+    if issue:
+        result['issue_source'] = 'saved'
     if not busy and state.get('status') == 'preparing':
         # The preparation owner holds this lock for its entire lifetime.
         result['next_action'] = dict(type='resume_interrupted_preparation')

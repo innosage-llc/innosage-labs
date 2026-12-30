@@ -1001,6 +1001,60 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.respond(409, {'error': '当前状态不可执行此操作。'})
 
 
+def recovery_server():
+    """Serve the installed workbench's read-only scan notice without loading a folder runtime."""
+    from html import escape
+    request = json.loads(sys.stdin.readline())
+    issue = scan_issue.clean(request.get('issue'))
+    saved = request.get('submitted')
+    payload = dict(status='blocked', read_only=True, completed=False, may_finish=False,
+                   can_reset=False, can_fresh=False, analysis=dict(complete=False))
+    if issue:
+        payload.update(scan_issue=scan_issue.describe(issue), issue_source='launcher')
+        message = scan_issue.message(issue)
+    else:
+        message = ('请在原对话中选 1 继续，或在新对话中确认接管并继续。无需重置。'
+                   if request['zh'] else
+                   'Choose option 1 in the original chat or confirm takeover and resume in a new chat. No reset is needed.')
+    title = '选片台 · 只读恢复' if request['zh'] else 'Photo Curator · Read-only recovery'
+    if type(saved) is int and saved > 0:
+        payload['submitted_batches'] = saved
+        detail = f'已保存 {saved} 批复核。' if request['zh'] else f'Saved review batches · {saved}. '
+    else:
+        detail = ''
+    detail += ('这是打开时的状态快照。' if request['zh'] else 'This snapshot shows the state at opening.')
+    assets = HERE.parent / 'assets'
+    css = (assets / 'curation.html').read_text(encoding='utf-8').split('<style>', 1)[1].split('</style>', 1)[0]
+    page = (f'<!doctype html><html lang="{"zh-CN" if request["zh"] else "en"}"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="referrer" content="no-referrer">'
+            f'<title>{title}</title><style>body{{font-family:system-ui,sans-serif}}{css}</style>'
+            f'<main id="scan-blocked"><h1>{title}</h1><p role="alert">{escape(message)}</p>'
+            f'<p>{detail}</p></main></html>').encode()
+
+    class ReadOnly(Handler):
+        def do_GET(self):
+            path = urlparse(self.path).path
+            if path == base:
+                return self.send_bytes(200, page, 'text/html; charset=utf-8')
+            if path in {base + route for route in ('workbench', 'curation-progress', 'review-help', 'health')}:
+                return self.respond(200, payload)
+            self.send_error(404)
+
+        def do_POST(self):
+            self.send_error(405)
+
+    base = '/' + TOKEN + '/'
+    marker = Path.cwd() / 'recovery.instance'
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), ReadOnly) as server:
+        server.timeout = .5
+        deadline = time.monotonic() + 900
+        print(f'http://127.0.0.1:{server.server_port}{base}', flush=True)
+        while (time.monotonic() < deadline and not is_link(marker) and marker.is_file()
+               and marker.read_text(encoding='ascii') == request['instance']):
+            server.handle_request()
+
+
 def start_server(open_browser=True):
     with file_lock(HERE / f'server-v{APP_PROTOCOL}.lock'):
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -1028,7 +1082,10 @@ def start_server(open_browser=True):
 def main():
     parser = argparse.ArgumentParser(description='Local unified workbench server for Photo Curator v2.')
     parser.add_argument('--no-open', action='store_true')
+    parser.add_argument('--recovery', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.recovery:
+        return recovery_server()
     try:
         start_server(open_browser=not args.no_open)
     except BlockingIOError:
