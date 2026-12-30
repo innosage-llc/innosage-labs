@@ -88,6 +88,27 @@ def installed(package):
     return dict(revision=receipt[0], fingerprint=receipt[1])
 
 
+def check_continuation(state, package, menu_one):
+    """A consumed Help ticket stays bound to its original build. Never replay its clear."""
+    origin = state['fresh_build']
+    active = state.get('resume_build', origin)
+    try:
+        build = installed(package)
+    except (OSError, ValueError) as exc:
+        raise ValueError(REASONS['installation']) from exc
+    if build == active:
+        return build
+    if not menu_one:
+        raise ValueError('安装已更新，请用选项 1 核对并继续已保存的进度，无需重置。 '
+                         'The installation changed. Choose option 1 to validate and resume saved work without a reset.')
+    if (state.get('clearing') or not state.get('independent_review') or state.get('review_schema') != 2
+            or not all(isinstance(b, dict) and all(re.fullmatch('[0-9a-f]{40}', str(b.get(k, '')))
+                                                   for k in ('revision', 'fingerprint')) for b in (origin, active))):
+        raise ValueError('无法安全接续此版本的进度。保留当前记录并导出诊断。 '
+                         'Cannot safely resume this review version. Keep the saved review and export diagnostics.')
+    return build
+
+
 def safe(path):
     journal.check_parents(path)
     if is_link(path):

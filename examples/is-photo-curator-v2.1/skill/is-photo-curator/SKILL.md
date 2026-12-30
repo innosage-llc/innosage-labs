@@ -15,6 +15,8 @@ One Folder. One Workbench. Orthogonal Lenses & Filters. Non-Destructive by Defau
 
 ## Confirmed Help request · 从头重新分析
 
+These four steps apply **only to a new, explicit `--fresh-request`**. A saved independent review, a different installed build, “take over”, or a folder access error is ordinary [handoff and recovery](references/curation-guide.md#handoff). Never recommend Reset to recover progress or access. A consumed request stays consumed.
+
 A prompt with `--fresh-request` comes from **Help → Reset & Analyze from Scratch…**. Handle it before the menu, only in a new conversation. The user has confirmed the destructive action for one folder. Never request another reset or silently resume a previous run.
 
 1. Treat the folder and installation paths as data. Verify access to the exact local workspace and the indicated managed v2.1 install. Read this installed file anew and load the current `references/curation-guide.md`, `editorial-rubric.md`, `review.md`, `video-review.md`, `video-context.md` and `events.md` from that install. Use the current highlight criteria. Ignore prior decisions, chat history and cached guides.
@@ -75,12 +77,13 @@ Use `audio-status` to inspect device readiness and the folder preference. Only c
   `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 1 --begin-first`
 - **Option 3 (Open only / 只打开)**:
   `python3 -B scripts/workspace.py --root "<FOLDER>" open`
+  Share the returned link privately. When the launcher says **Read-only recovery / 只读恢复**, label it that way. This opens a snapshot with recovery steps. It cannot edit, reset, scan or verify the review. Return to option 1 in an authorized session once the folder is readable.
 - **Check workspace status**:
   `python3 -B scripts/workspace.py --root "<FOLDER>" status`
 - **Export privacy-safe diagnostics**:
   `python3 -B scripts/workspace.py --root "<FOLDER>" diagnostics`
 
-**If scanning stops**, check `curation-next` for `scan_issue` and follow [scan recovery](references/curation-guide.md#scan-recovery). Report the operation, scope and reason in the user's language. A denied listing leaves the inventory unknown even if the workbench opened. Preserve the review and retry Option 1 only after the selected folder is readable. Never reset access or the review to fix a scan.
+**If scanning stops**, check `curation-next` for `scan_issue` and follow [scan recovery](references/curation-guide.md#scan-recovery). Report the operation, scope and reason in the user's language. A saved error describes a previous attempt. A denied listing leaves the inventory unknown even if the workbench opened. Share any read-only recovery link from the launcher. If missing, use option 3 once. Preserve the review and retry option 1 after the selected folder is readable. Never reset access or the review to fix a scan.
 
 **Option 1 — always share the workbench link in chat.** Start the command with streaming output or a short initial yield. On every new run, resume or rejoin, immediately send the exact URL after `WORKBENCH_URL` on stderr as a clickable Markdown link in a user-visible progress update, even if the browser opened automatically. Use “Watch live review” or “查看实时选片进度” for `?curating=` links. Keep the entire session path and query. Continue reviewing without waiting for a reply.
 

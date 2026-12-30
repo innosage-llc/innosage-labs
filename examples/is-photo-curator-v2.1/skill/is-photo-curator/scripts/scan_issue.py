@@ -121,6 +121,7 @@ def message(issue):
 
 
 class Failure(RuntimeError):
-    def __init__(self, issue):
+    def __init__(self, issue, *, origin=None):
         self.issue = clean(issue)
+        self.origin = origin
         super().__init__(message(self.issue))

@@ -21,7 +21,8 @@ EXAMPLE = Path(__file__).resolve().parents[1]
 HOOK = """
 import errno, os, sys
 from pathlib import Path
-if Path(sys.argv[0]).stem == 'workspace' and os.environ.get('FAULT') == 'preflight':
+if (Path(sys.argv[0]).stem == 'workspace' and os.environ.get('FAULT') == 'preflight'
+        or os.environ.get('FAULT') == 'persistent'):
     def deny(event, args):
         if event == 'os.scandir' and str(args[0]) == os.environ['FIXTURE']:
             raise PermissionError(errno.EPERM, 'fixture-private')
@@ -118,13 +119,17 @@ class InstalledScan(unittest.TestCase):
 
         def run(*args):
             return subprocess.check_output(args, cwd=checkout, env=cls.env, text=True, stderr=subprocess.PIPE)
+        def install():
+            run('git', 'add', '.')
+            run('git', '-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture')
+            revision = run('git', 'rev-parse', 'HEAD').strip()
+            setup = ['bash', 'setup.sh', '--revision', revision]
+            plan = re.search(r'^PLAN (\w+)', run(*setup, '--plan'), re.M)[1]
+            run(*setup, '--expect-plan', plan)
         run('git', 'init', '-q')
-        run('git', 'add', '.')
-        run('git', '-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture')
-        revision = run('git', 'rev-parse', 'HEAD').strip()
-        setup = ['bash', 'setup.sh', '--revision', revision]
-        plan = re.search(r'^PLAN (\w+)', run(*setup, '--plan'), re.M)[1]
-        run(*setup, '--expect-plan', plan)
+        install()
+        cls.install = staticmethod(install)
+        cls.source = checkout/'skill/is-photo-curator'
         cls.skill = cls.home/'.agents/skills/is-photo-curator'
         (cls.home/'sitecustomize.py').write_text(HOOK)
 
@@ -146,6 +151,7 @@ class InstalledScan(unittest.TestCase):
         os.utime(path, (1700000000, 1700000000))
 
     def retire(self):
+        (self.rt/'recovery.instance').unlink(missing_ok=True)
         if not hasattr(self, 'url'):
             return
         health = self.get('health')
@@ -175,12 +181,17 @@ class InstalledScan(unittest.TestCase):
         p = subprocess.run([sys.executable, '-B', 'scripts/workspace.py', '--root', str(self.root), *args],
                            cwd=self.skill, capture_output=True, env=env, text=True, timeout=120)
         if marker := re.search(r'WORKBENCH_URL (\S+)', p.stderr):
-            self.url = marker[1].split('?')[0]
+            if 'Read-only recovery' in p.stderr:
+                self.recovery = marker[1]
+            else:
+                self.url = marker[1].split('?')[0]
         self.assertFalse('fixture-private' in p.stdout + p.stderr)
         self.assertFalse('Error in sitecustomize' in p.stderr)
         self.assertEqual(p.returncode, exit_code, args[0])
         if args[0] == 'diagnostics':
             return Path(p.stdout.strip())
+        if args[0] == 'open':
+            return p.stdout.strip()
         return json.loads(p.stdout.splitlines()[-1]) if p.stdout.strip() else {}
 
     def menu(self, fault='', exit_code=0):
@@ -208,6 +219,8 @@ class InstalledScan(unittest.TestCase):
                 self.launch('apply-review', str(packet))
             payload = None
         if payload:
+            if token := d['begin'].get('review_token'):
+                payload['review_token'] = token
             packet = self.home/'submission.json'
             packet.write_text(json.dumps(payload))
             args.append(str(packet))
@@ -241,6 +254,151 @@ class InstalledScan(unittest.TestCase):
             raw = b''.join(z.read(n) for n in z.namelist())
             for marker in [b'fixture-private', b'fixture-metric-', b'first.jpg', str(self.root).encode(), self.url.encode()]:
                 self.assertFalse(marker in raw, 'Diagnostics contain fixture details')
+
+    def assert_recovery_page(self, url, *, denied=True):
+        self.assertTrue(url.startswith('http://127.0.0.1:'))
+        with urllib.request.urlopen(url, timeout=5) as page:
+            self.assertEqual(page.status, 200)
+            html = page.read().decode()
+            self.assertIn('Read-only recovery', html)
+            self.assertNotIn(str(self.root), html)
+            self.assertNotIn('first.jpg', html)
+            self.assertNotIn('Reset & Analyze', html)
+        for route in ('workbench', 'review-help', 'curation-progress'):
+            with urllib.request.urlopen(url + route, timeout=5) as response:
+                view = json.load(response)
+            self.assertTrue(view['read_only'])
+            self.assertFalse(view['completed'] or view['may_finish'] or view['can_reset'] or view['can_fresh'])
+            if denied:
+                self.assertEqual(view['scan_issue']['operation'], 'list_directory')
+                self.assertEqual(view['scan_issue']['errno'], 1)
+            else:
+                self.assertNotIn('scan_issue', view)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url+'review-help', data=b'{}', timeout=5)
+        self.assertEqual(error.exception.code, 405)
+
+    def test_open_only_before_any_inventory_works_during_denial(self):
+        self.assert_recovery_page(self.launch('open', '--no-open', fault='persistent'))
+        self.assertFalse(self.scan.exists() or self.progress.exists() or (self.rt/'service.url').exists())
+        self.assertTrue(self.finish(self.menu())['completed'])
+        self.assertFalse((self.rt/'recovery.instance').exists())
+
+    def independent_review(self):
+        self.url = self.launch('open', '--no-open').split('?')[0]
+        def request(op, **kwargs):
+            data = json.dumps(dict(action='fresh', op=op, **kwargs)).encode()
+            req = urllib.request.Request(self.url+'review-help', data=data,
+                                         headers={'Origin': self.url.rsplit('/', 2)[0],
+                                                  'Content-Type': 'application/json'})
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return json.load(response)
+
+        grant = request('confirm', token=request('preview')['token'])
+        ticket = re.search(r'--fresh-request ([a-f0-9]+)', grant['prompts'][0])[1]
+        self.env = dict(self.env, PC_REVIEWER_ID='first')
+        return self.launch('curate', '--menu', '1', '--begin-first', '--no-open', '--fresh-request', ticket)
+
+    def upgrade(self):
+        # Use an actual second managed install while the previous server is alive.
+        module = self.source/'scripts/app_v2.py'
+        manifest = self.source/'references/runtime.sha256'
+        old = hashlib.sha256(module.read_bytes()).hexdigest()
+        module.write_bytes(module.read_bytes()+b'\n# Fixture upgrade\n')
+        manifest.write_text(manifest.read_text().replace(old, hashlib.sha256(module.read_bytes()).hexdigest()))
+        self.install()
+        self.env = dict(self.env, PC_REVIEWER_ID='second')
+
+    def test_completed_independent_review_denied_recheck_then_ownerless_recovery(self):
+        self.assertTrue(self.finish(self.independent_review())['completed'])
+        saved = json.loads(self.progress.read_bytes())
+        self.upgrade()
+        self.retire()
+        del self.url
+        blocked = self.menu('persistent', 1)
+        self.assertEqual(blocked['status'], 'blocked')
+        self.assertFalse(blocked['completed'] or blocked['may_finish'])
+        self.assertEqual(blocked['checkpoint']['owner'], 'unknown')
+        self.assert_recovery_page(self.recovery)
+        self.assert_recovery_page(self.launch('open', '--no-open', fault='persistent'))
+        self.assertEqual(self.launch('curation-next')['issue_source'], 'saved')
+        takeover = self.launch('curation-step', '--run', saved['run'], '--take-over', '--begin',
+                               '--no-open', fault='persistent', exit_code=1)
+        self.assertEqual(takeover['checkpoint']['owner'], 'same')
+        self.assertEqual(takeover['issue_source'], 'launcher')
+        with zipfile.ZipFile(self.launch('diagnostics')) as z:
+            trace = [json.loads(line) for line in z.read('execution-timeline.jsonl').splitlines()]
+            self.assertTrue(json.loads(z.read('run-summary.json'))['recheck_after_completion'])
+            self.assertEqual([e['scan_origin'] for e in trace if e.get('scan_origin')],
+                             ['launcher', 'open', 'launcher'])
+        result = self.menu()
+        self.assertTrue(result['completed'] and result['may_finish'])
+        self.assertEqual(result['verification']['run'], saved['run'])
+        current = json.loads(self.progress.read_bytes())
+        for k in ('submitted', 'last_receipt', 'usage_record'):
+            self.assertTrue(current[k] == saved[k], k)
+
+    def test_installed_step_takeover_and_blocked_retry_load_the_managed_revision(self):
+        pending = self.submit(self.independent_review())
+        saved = json.loads(self.progress.read_bytes())
+        self.upgrade()
+        self.env.pop('PC_SKILL_REVISION', None)
+        step = ('curation-step', '--run', saved['run'], '--begin', '--no-open')
+        resumed = self.launch(*step, '--take-over')
+        self.assertEqual(resumed['task']['number'], pending['task']['number'])
+        current = json.loads(self.progress.read_bytes())
+        self.assertEqual(current['skill_revision'], current['resume_build']['revision'])
+        self.assertEqual(current['owner_epoch'], saved['owner_epoch'] + 1)
+        self.assertEqual(self.menu('persistent', 1)['status'], 'blocked')
+        retry = self.launch(*step)
+        self.assertEqual(retry['task']['number'], pending['task']['number'])
+        restored = json.loads(self.progress.read_bytes())
+        for key in ('submitted', 'usage_record', 'last_receipt', 'fresh_build', 'run'):
+            self.assertTrue(restored[key] == saved[key], key)
+        for key in ('review_owner', 'owner_epoch', 'skill_revision', 'resume_build'):
+            self.assertTrue(restored[key] == current[key], key)
+        self.assertTrue(self.finish(retry)['completed'])
+
+    def test_consumed_help_request_upgrades_without_clearing_on_takeover(self):
+        pending = self.submit(self.independent_review())
+        before = self.progress.read_bytes()
+        saved = json.loads(before)
+        data = json.loads(self.scan.read_bytes())
+        data['items'][0].update(selection=False, user_modified=True)
+        self.scan.write_text(json.dumps(data))
+        inventory = self.scan.read_bytes()
+        preview = Path(data['items'][0]['preview'])
+        picture = preview.read_bytes()
+        self.upgrade()
+        self.assertEqual(self.launch('curation-next')['status'], 'version_mismatch')
+        self.assert_recovery_page(self.launch('open', '--no-open'), denied=False)
+        self.assert_recovery_page(self.launch('open', '--no-open', fault='persistent'))
+        self.assertEqual(self.menu('persistent', 1)['status'], 'takeover_required')
+        self.assertTrue(self.progress.read_bytes() == before)
+        args = ('curate', '--menu', '1', '--run', saved['run'], '--begin-first', '--no-open', '--take-over')
+        blocked = self.launch(*args, fault='persistent', exit_code=1)
+        self.assertEqual(blocked['issue_source'], 'launcher')
+        self.assert_recovery_page(self.recovery)
+        self.assertEqual(self.launch('curation-next')['issue_source'], 'saved')
+        failed = json.loads(self.progress.read_bytes())
+        self.assertEqual(failed['owner_epoch'], saved['owner_epoch'] + 1)
+        self.assertTrue(self.scan.read_bytes() == inventory and preview.read_bytes() == picture)
+        for key in ('submitted', 'run', 'claim', 'last_receipt', 'fresh_build', 'skill_revision', 'usage_record'):
+            self.assertTrue(failed[key] == saved[key], key)
+        self.env = dict(self.env, PC_REVIEWER_ID='first')
+        self.assertEqual(self.launch('curation-next')['status'], 'owner_superseded')
+        self.assertEqual(self.menu(exit_code=1)['status'], 'owner_superseded')
+        self.env = dict(self.env, PC_REVIEWER_ID='second')
+        resumed = self.menu()
+        self.assertEqual(resumed['run'], saved['run'])
+        self.assertEqual(resumed['task']['number'], pending['task']['number'])
+        current = json.loads(self.progress.read_bytes())
+        self.assertTrue(current['fresh_build'] == saved['fresh_build'])
+        self.assertTrue(current['resume_build'] != saved['fresh_build'])
+        self.assertTrue(current['usage_record'] == saved['usage_record'])
+        self.assertTrue(self.finish(resumed)['completed'])
+        item = json.loads(self.scan.read_bytes())['items'][0]
+        self.assertTrue(item['user_modified'] and not item['selection'] and item['recommendation'])
 
     def test_denied_child_at_completion(self):
         self.add_during_review('child', 'SCAN_ACCESS_DENIED', 'list_directory')

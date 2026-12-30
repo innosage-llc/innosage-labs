@@ -19,7 +19,7 @@ ROWS = ('scan','poster','preview','sound','photos','videos','events')
 STAGES = set(('check probe scene frames skim play verify reuse display visual moments compare '
               'context speech ambient checked failed photo_preview review inspect confirm sound takes general '
               'video selection overview evidence').split())
-COMMANDS = set(('working curate auto_step poll curation-status curation-next curation-wait curation-step curation-begin curation-submit open-curated apply-review '
+COMMANDS = set(('working open start curate auto_step poll curation-status curation-next curation-wait curation-step curation-begin curation-submit open-curated apply-review '
                 'finish cleanup video-review video-context video-grids event-plan grids review-checks group-check scene-check').split())
 BROWSER = set('opened disconnected restored script_error promise_error copied download'.split())
 FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review','waiting','unconfirmed',*STATES,'unknown'),
@@ -29,7 +29,8 @@ METRICS = ('elapsed_ms','duration_ms','clip','done','total','pending','failed','
 HOST = ('input_tokens','context_tokens','context_limit','cached_tokens','compactions','inference_ms','transport_ms','render_ms','decision_ms')
 SOURCE = ('source_ms','width','height','size_bytes','sampled_frames','sheets','evidence_bytes','evidence_frames')
 METRICS += HOST + SOURCE + ('round','exit_code','errno')
-FIELDS.update(scan_code=(scan_issue.DENIED, scan_issue.INCOMPLETE, scan_issue.EMPTY, scan_issue.CHANGED),
+FIELDS.update(scan_origin=('launcher', 'worker', 'open'),
+              scan_code=(scan_issue.DENIED, scan_issue.INCOMPLETE, scan_issue.EMPTY, scan_issue.CHANGED),
               operation=scan_issue.OPERATIONS, scope=scan_issue.SCOPES)
 FIELDS.update(codec=('h264','hevc','vp9','av1','mpeg4','prores','mjpeg'),
               effort=('minimal','low','medium','high','xhigh'),
@@ -380,6 +381,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
     if not scan_error:
         summary['counts'] = clean_counts(state.get('counts'),('photos','videos','screen','screenshots','live','uncertain'))
     summary['verified'] = verified(state)
+    summary['recheck_after_completion'] = state.get('scan_after_ready') is True
     pending = clean_counts(state.get('remaining'),(*ACTIONS,*REPAIRS))
     summary['requirements_recorded'] = isinstance(state.get('remaining'),dict)
     timing = state.get('timing') or {}

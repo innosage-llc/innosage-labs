@@ -33,6 +33,10 @@ Uploading adds the skill to your account. It does not grant access to local phot
 2. Use the link from the assistant to open the workbench. Compare similar photos, replay Live Photos or preview video highlights, then choose what to keep.
 3. Open **Curated Library** (`精选素材库`) to see your picks. Export a copy or make a short movie if you like. Cleaning up rejected items is a separate choice, never part of review or export.
 
+### Resume after an update or a folder access error
+
+Choose **3** to open the workbench. If the folder cannot be listed but the local workspace is available, the read-only recovery page shows what stopped and any saved batch count. In a session that can read the whole folder, choose **1** on that same folder and confirm **take over and resume** if asked. The previous chat must stop. You do not need to reset the review.
+
 ### Review everything again
 
 Choose **Help → Reset & Analyze from Scratch…** to apply the current installed v2.1 skill to all eligible originals, including earlier skips and rejects. After an update, reopen the folder with option **3** if the action is missing. Confirm once. The new run permanently discards this folder’s review, manual choices, feedback, edits and review snapshots. Originals, saved exports and Cleanup Undo stay intact. To keep protected edits, choose **Reassess with AI** instead.
