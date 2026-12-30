@@ -338,6 +338,27 @@ class InstalledScan(unittest.TestCase):
         for k in ('submitted', 'last_receipt', 'usage_record'):
             self.assertTrue(current[k] == saved[k], k)
 
+    def test_installed_step_takeover_and_blocked_retry_load_the_managed_revision(self):
+        pending = self.submit(self.independent_review())
+        saved = json.loads(self.progress.read_bytes())
+        self.upgrade()
+        self.env.pop('PC_SKILL_REVISION', None)
+        step = ('curation-step', '--run', saved['run'], '--begin', '--no-open')
+        resumed = self.launch(*step, '--take-over')
+        self.assertEqual(resumed['task']['number'], pending['task']['number'])
+        current = json.loads(self.progress.read_bytes())
+        self.assertEqual(current['skill_revision'], current['resume_build']['revision'])
+        self.assertEqual(current['owner_epoch'], saved['owner_epoch'] + 1)
+        self.assertEqual(self.menu('persistent', 1)['status'], 'blocked')
+        retry = self.launch(*step)
+        self.assertEqual(retry['task']['number'], pending['task']['number'])
+        restored = json.loads(self.progress.read_bytes())
+        for key in ('submitted', 'usage_record', 'last_receipt', 'fresh_build', 'run'):
+            self.assertTrue(restored[key] == saved[key], key)
+        for key in ('review_owner', 'owner_epoch', 'skill_revision', 'resume_build'):
+            self.assertTrue(restored[key] == current[key], key)
+        self.assertTrue(self.finish(retry)['completed'])
+
     def test_consumed_help_request_upgrades_without_clearing_on_takeover(self):
         pending = self.submit(self.independent_review())
         before = self.progress.read_bytes()

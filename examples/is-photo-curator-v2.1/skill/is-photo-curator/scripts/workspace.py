@@ -991,6 +991,13 @@ def main():
             except BlockingIOError as error:
                 raise ValueError(fresh_review.REASONS['busy']) from error
             fresh_review.authorize_helper(args, control.snapshot(runtime))
+        # Both paths can start a Menu 1 worker, including a blocked step retry
+        # without --take-over. Bind its revision before either can dispatch.
+        if args.command in ('curate', 'curation-step'):
+            receipt = PACKAGE / '.innosage-labs-revision'
+            if receipt.is_file() and not is_link(receipt):
+                with receipt.open(encoding='utf-8-sig', errors='replace') as f:
+                    os.environ['PC_SKILL_REVISION'] = f.readline(42).strip()
         transfer_step = args.command == 'curation-step' and args.take_over
         resume_menu = (args.command == 'curate' and args.menu == '1' and not ticket) or transfer_step
         if not ticket and args.command not in ('diagnostics', 'curation-next', 'curation-wait', 'open', 'start'):
@@ -1106,10 +1113,6 @@ def main():
                              begin=getattr(args, 'begin', False), follow=getattr(args, 'follow', False),
                              no_open=getattr(args, 'no_open', False))
             return result
-        receipt = PACKAGE / '.innosage-labs-revision'
-        if args.command == 'curate' and receipt.is_file() and not is_link(receipt):
-            with receipt.open(encoding='utf-8-sig', errors='replace') as f:
-                os.environ['PC_SKILL_REVISION'] = f.readline(42).strip()
         # Legacy evidence and checkpoint helpers share the same ownership boundary.
         judgment = (args.command == 'apply-review'
                     or (args.command == 'event-plan' and args.batch is not None)
