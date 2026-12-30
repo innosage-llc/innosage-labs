@@ -21,6 +21,11 @@ EXAMPLE = Path(__file__).resolve().parents[1]
 HOOK = """
 import errno, os, sys
 from pathlib import Path
+if Path(sys.argv[0]).stem == 'workspace' and os.environ.get('FAULT') == 'preflight':
+    def deny(event, args):
+        if event == 'os.scandir' and str(args[0]) == os.environ['FIXTURE']:
+            raise PermissionError(errno.EPERM, 'fixture-private')
+    sys.addaudithook(deny)
 if Path(sys.argv[0]).stem == 'curation':
     root = Path(os.environ['FIXTURE'])
     fault = os.environ['FAULT']
@@ -65,16 +70,26 @@ if Path(sys.argv[0]).stem == 'curation':
             raise PermissionError(errno.EACCES, 'fixture-private')
         return original(folder)
     def late(path, **kw):
+        if path == root/'z.jpg' and staged and kw.get('follow_symlinks', True):
+            if fault == 'restart_stop':
+                os._exit(19)
+            if fault == 'restart_stat':
+                raise OSError(errno.EIO, 'fixture-private')
         if path == root/'z.jpg' and kw.get('follow_symlinks', True) and written:
             if fault == 'interrupt':
                 os._exit(19)
             if fault == 'late':
                 raise OSError(errno.EIO, 'fixture-private')
         return stat(path, **kw)
-    written = False
+    written = staged = False
     def record(op, args):
-        global written
+        global written, staged
         if op == 'os.rename':
+            if str(args[1]).endswith('scan.pending.json'):
+                staged = True
+            if fault == 'restart_commit' and str(args[1]).endswith('curation-progress.json') and (
+                    root/'.photo-curator/v2.1/review-transition.json').exists():
+                os._exit(19)
             if str(args[1]).endswith('.jpg'):
                 written = True
             if written and str(args[1]).endswith('scan-v5.json'):
@@ -328,6 +343,99 @@ class InstalledScan(unittest.TestCase):
         self.menu()
         rebuilt = json.loads(self.scan.read_bytes())
         self.assertEqual({i['id']: i['selection'] for i in rebuilt['items'] if i.get('user_modified')}, choices)
+
+    def test_restart_late_stat_failure_resumes_saved_work(self):
+        self.restart_failure('restart_stat')
+
+    def test_restart_empty_folder_resumes_saved_work(self):
+        self.restart_failure('empty')
+
+    def test_restart_preflight_denial_fences_the_previous_owner(self):
+        self.restart_failure('preflight')
+
+    def test_interrupted_restart_resumes_saved_work(self):
+        self.restart_failure('restart_stop')
+
+    def test_interrupted_restart_commit_recovers_saved_work(self):
+        self.restart_failure('restart_commit')
+
+    def restart_failure(self, fault):
+        if fault != 'empty':
+            self.photo('z.jpg', 2)
+        pending = self.submit(self.menu())
+        self.assertEqual(pending['task']['requirement'], 'finish')
+        data = json.loads(self.scan.read_bytes())
+        first = data['items'][0]
+        self.assertIs(first['recommendation'], True)
+        first.update(user_modified=True, selection=False)
+        self.scan.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+        saved = json.loads(self.progress.read_bytes())
+        self.assertEqual(len(saved['usage_record']['attempts']), 1)
+        preview = Path(first['preview'])
+        original = self.scan.read_bytes()
+        self.env = dict(self.env, PC_REVIEWER_ID='next-reviewer')
+        prompt = self.menu(exit_code=1)
+        self.assertEqual(prompt['status'], 'takeover_required')
+        self.assertEqual(prompt['next_action']['default_option'], 'resume')
+        if fault == 'empty':
+            (self.root/'first.jpg').rename(self.home/'aside.jpg')
+        restart = ('curate', '--menu', '1', '--run', saved['run'], '--begin-first', '--no-open',
+                   '--take-over', '--restart-fresh')
+        if fault == 'preflight':
+            self.retire()
+            del self.url
+            stale = list(restart)
+            stale[4] = 'stalerun'
+            self.launch(*stale, fault=fault, exit_code=1)
+            self.assertTrue(json.loads(self.progress.read_bytes()) == saved)
+        interrupted = fault in ('restart_stop', 'restart_commit')
+        result = self.launch(*restart, fault=fault, exit_code=19 if interrupted else 1)
+        if fault == 'preflight':
+            self.assertEqual(result['scan_issue']['code'], 'SCAN_ACCESS_DENIED')
+            self.assertEqual(self.launch('curation-next')['checkpoint']['submitted'], 1)
+        elif not interrupted:
+            code, op = ('NO_REVIEWABLE_MEDIA', 'inventory') if fault == 'empty' else ('SCAN_INCOMPLETE', 'stat')
+            self.blocked(result, code, op)
+            self.assertEqual(result['checkpoint']['submitted'], 1)
+        failed = json.loads(self.progress.read_bytes())
+        for key in ('run', 'submitted', 'claimed', 'claim', 'last_receipt', 'usage_record'):
+            self.assertTrue(failed[key] == saved[key], key)
+        self.assertEqual(failed['owner_epoch'], saved['owner_epoch'] + 1)
+        if fault != 'restart_commit':
+            self.assertTrue(self.scan.read_bytes() == original)
+        self.assertEqual(hashlib.sha256(preview.read_bytes()).hexdigest(), first['review_preview_sha256'])
+        self.env = dict(self.env, PC_REVIEWER_ID='synthetic')
+        self.assertEqual(self.launch('curation-next')['next_action']['type'], 'stop_superseded')
+        self.assertEqual(self.menu(exit_code=1)['status'], 'owner_superseded')
+        self.assertTrue(json.loads(self.progress.read_bytes()) == failed)
+        self.env = dict(self.env, PC_REVIEWER_ID='next-reviewer')
+        if fault == 'empty':
+            (self.home/'aside.jpg').rename(self.root/'first.jpg')
+        resumed = self.menu()
+        self.assertEqual(resumed['run'], saved['run'])
+        self.assertEqual(resumed['task']['number'], pending['task']['number'])
+        self.assertEqual(resumed['task']['requirement'], 'finish')
+        self.assertEqual(resumed['checkpoint']['submitted'], 1)
+        self.assertTrue(json.loads(self.progress.read_bytes())['usage_record'] == saved['usage_record'])
+        item = json.loads(self.scan.read_bytes())['items'][0]
+        self.assertTrue(item['recommendation'] and item['user_modified'] and not item['selection'])
+        if fault == 'empty':
+            ready = self.finish(resumed)
+            self.assertTrue(ready['completed'])
+            self.assertEqual(ready['checkpoint']['submitted'], 3)
+            self.assertEqual(len(json.loads(self.progress.read_bytes())['usage_record']['attempts']), 2)
+            return
+        self.env = dict(self.env, PC_REVIEWER_ID='fresh-reviewer')
+        fresh = self.launch(*restart)
+        self.assertNotEqual(fresh['run'], saved['run'])
+        self.assertEqual(fresh['checkpoint']['submitted'], 0)
+        self.assertEqual(fresh['task']['requirement'], 'photos')
+        item = json.loads(self.scan.read_bytes())['items'][0]
+        self.assertIsNone(item['recommendation'])
+        self.assertTrue(item['user_modified'] and not item['selection'])
+        self.assertTrue(self.finish(fresh)['completed'])
+        self.env = dict(self.env, PC_REVIEWER_ID='next-reviewer')
+        self.assertEqual(self.launch('curation-next')['next_action']['type'], 'stop_superseded')
 
     def test_late_stat_keeps_previous_evidence_until_publication(self):
         self.photo('z.jpg', 2)

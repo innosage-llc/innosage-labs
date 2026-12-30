@@ -11,3 +11,7 @@ The recovery path keeps the existing review on failed membership checks and reva
 Final verification now checks the active file set and current sources. A blocked result acknowledges a saved submission and directs the reviewer to resume with option 1. Ordinary batch submissions and progress reads do not walk the media tree.
 
 Use the installed synthetic regression suite to exercise unreadable and changed folders, manual keep and reject decisions, a late I/O error, interrupted publication, and same-size replacement media. Verify that the old preview digests and outstanding claim survive a failed rescan. After recovery, review only outstanding media and check that each saved judgment was counted once.
+
+### Restart recovery
+
+A confirmed takeover stops the previous chat immediately. Require a successful, nonempty rescan before replacing analysis. Retain a recovery copy during the metadata update so Menu 1 can recover from interruption. Installed checks cover late stat failure, an empty folder, a denied launcher preflight, hard stops during scan and publication, and a later successful restart. Confirm accepted work, usage, manual selections and the outstanding batch survive failure.

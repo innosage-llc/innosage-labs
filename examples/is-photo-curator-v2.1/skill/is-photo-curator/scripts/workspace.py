@@ -227,7 +227,7 @@ def _can_list_root(root):
         return scan_issue.problem('list_directory', 'root', exc.errno)
 
 
-def _record_preflight_scan_failure(runtime, issue):
+def _record_preflight_scan_failure(runtime, issue, expected=None):
     """Persist a privacy-safe preflight scan_issue without spawning app_v2.py or touching scan-v5.json."""
     clean_issue = scan_issue.clean(issue)
     if not clean_issue or not runtime.is_dir():
@@ -236,7 +236,14 @@ def _record_preflight_scan_failure(runtime, issue):
         with file_lock(runtime / 'curation.lock'):
             prior = control.snapshot(runtime)
             takeover = os.environ.get('PC_TAKE_OVER') == '1'
-            if prior and not takeover:
+            if ((expected and expected != prior.get('run'))
+                    or (runtime/'review-transition.json').exists()):
+                return
+            if prior and takeover:
+                # This denial precedes the worker. Fence the old chat just as
+                # the worker would, retaining the run, claim and ledger.
+                control.authorize(prior, takeover=True, runtime=runtime)
+            elif prior:
                 if control.is_superseded(prior):
                     return
                 if (prior.get('status') != 'ready'
@@ -476,7 +483,7 @@ def startup(runtime, fresh):
             yield
 
 
-def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None):
+def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None, expected=None):
     root = workspace_root(runtime)
     with startup(runtime, fresh):
         version = revision()
@@ -491,7 +498,7 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
             if url and health.get('root_readable') is not True:
                 root_problem = _can_list_root(root)
                 if root_problem is not None:
-                    _record_preflight_scan_failure(runtime, root_problem)
+                    _record_preflight_scan_failure(runtime, root_problem, expected)
                     raise scan_issue.Failure(root_problem)
                 unreadable_server = True
                 raise RuntimeError(UPGRADE_WAIT)
@@ -507,7 +514,7 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
         if not url:
             root_problem = _can_list_root(root)
             if root_problem is not None:
-                _record_preflight_scan_failure(runtime, root_problem)
+                _record_preflight_scan_failure(runtime, root_problem, expected)
                 raise scan_issue.Failure(root_problem)
             try:
                 writers = () if fresh else ('curation', 'media-warm', 'operation')
@@ -663,7 +670,7 @@ def advance(runtime, run, *, begin=False, follow=False, no_open=False, timeout=6
         owner_rel = (report.get('checkpoint') or {}).get('owner')
         saved = bool((report.get('checkpoint') or {}).get('has_saved_progress'))
         if os.environ.get('PC_TAKE_OVER') == '1' or owner_rel in ('same', 'unknown') or not saved:
-            start(runtime, False, ensure_scan=False, quiet=True)
+            start(runtime, False, ensure_scan=False, quiet=True, expected=run)
             flags = ['--scope', 'all', '--desk', 'unified', '--resume', '--run', run]
             if report.get('audio') is False:
                 flags.append('--visual-only')
@@ -684,7 +691,7 @@ def advance(runtime, run, *, begin=False, follow=False, no_open=False, timeout=6
                 '另一会话持有本轮已保存进度的复核。请向用户确认：默认使用 --take-over 接管并从已保存进度继续，或使用 --take-over --restart-fresh 从头重新分析（保留手动选择）。',
                 control.takeover_payload(control.snapshot(runtime), runtime),
             )
-        start(runtime, False, ensure_scan=False, quiet=True)
+        start(runtime, False, ensure_scan=False, quiet=True, expected=run)
         flags = ['--no-open'] if no_open else []
         if begin:
             flags.append('--begin')
@@ -1118,7 +1125,7 @@ def dispatch(args, runtime, guarded=False):
         fresh = dict(ticket=args.fresh_request) if getattr(args, 'fresh_request', None) else None
         if not guarded:
             _preflight_ownership(args, runtime)
-            start(runtime, False, ensure_scan=False, quiet=True, fresh=fresh)
+            start(runtime, False, ensure_scan=False, quiet=True, fresh=fresh, expected=getattr(args, 'run', None))
         flags = []
         if args.command == 'curate':
             if fresh:
