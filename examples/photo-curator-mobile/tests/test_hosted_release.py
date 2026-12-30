@@ -19,11 +19,11 @@ def candidate(roster=None, now=None):
     expires = int((now + timedelta(hours=1)).timestamp())
     roster = roster or ["tester-a","tester-b","tester-c"]
     inv = dict(authority="photo-curator-staging.innosage.co:8443",workerBindingSHA256="d"*64,observedAt=observed,
-               slots={slot: dict(inviteSHA256=ch*64, consumed=False, expires=expires,
-                                 hasRecordedRouteToken=False) for slot,ch in zip("abc","abc")})
+               appAttest=dict(appID="AAAAAAAAAA.org.example.trial", build="1", internalDistributionSHA256="c"*64),
+               slots={slot: dict(consumed=False, expires=expires, hasRecordedRouteToken=False) for slot in "abc"})
     dep = dict(origin=ORIGIN, revision="a"*40, imageDigest="sha256:"+"b"*64,
                workerBindingSHA256="d"*64, cohort="approved-internal-testers", gatewayInstance="testers-fixture",
-               slotAccountIDs=dict(zip("abc",roster)), active=True, reviewedMain=True, tenantIsolationVerified=True,
+               internalOnly=True, active=True, reviewedMain=True, tenantIsolationVerified=True,
                tlsVerified=True, proxyPrivacyVerified=True, linuxConfinementVerified=True,
                workerNamespacePolicyVerified=True, ipEgressVerified=True,
                providerStandardPricingVerified=True, recoveryAndLimitsVerified=True, noSyntheticStateReused=True,
@@ -64,7 +64,8 @@ def candidate(roster=None, now=None):
                 originalUploads=0, audioBytes=0, clientBytes=100, serverBytes=100, humanOverride=True,
                 exportedDecisions=True, syntheticOriginalsUnchanged=True, testJobDeleted=True,testPairRevoked=True,
                 physicalDevice=False, actualUsage={"usd":.01,"input":100,"output":12}, remainingCents=109)
-    a = dict(hostedOrigin=ORIGIN, testerAccounts=roster, revision=dep["revision"],
+    a = dict(team="AAAAAAAAAA", bundle="org.example.trial", build="1", audienceApprovalSHA256="c"*64,
+             hostedOrigin=ORIGIN, testerAccounts=roster, revision=dep["revision"],
              hostedDeploymentSHA256=sha(raw(dep)), hostedInventorySHA256=sha(raw(inv)),
              hostedSyntheticProofSHA256=sha(raw(live)))
     p = dict(approved=a, hostedCurrentVerified=True, hostedCurrentInventorySHA256=sha(raw(inv)),
@@ -75,8 +76,8 @@ def candidate(roster=None, now=None):
 class HostedRelease(unittest.TestCase):
     def test_app_origin_never_downgrades(self):
         app_origin({}, {})
-        app_origin({"PhotoCuratorHostedOrigin": ORIGIN}, {"hostedOrigin": ORIGIN})
-        for info,a in (({}, {"hostedOrigin":ORIGIN}), ({"PhotoCuratorHostedOrigin":ORIGIN}, {}),
+        app_origin({"PhotoCuratorHostedOrigin": ORIGIN, "PhotoCuratorInternal": "YES"}, {"hostedOrigin": ORIGIN})
+        for info,a in (({"PhotoCuratorHostedOrigin": ORIGIN}, {"hostedOrigin":ORIGIN}), ({}, {"hostedOrigin":ORIGIN}), ({"PhotoCuratorHostedOrigin":ORIGIN}, {}),
                        ({"PhotoCuratorHostedOrigin":"https://other.invalid"},{"hostedOrigin":ORIGIN}),
                        ({"PhotoCuratorHostedOrigin":"https://photo-curator-staging.innosage.co"},{"hostedOrigin":ORIGIN}),
                        ({"PhotoCuratorHostedOrigin":"https://photo-curator-staging.innosage.co:443"},{"hostedOrigin":ORIGIN})):
@@ -87,7 +88,7 @@ class HostedRelease(unittest.TestCase):
         p,d,i,s,originals = candidate()
         verify(p,"upload",raw(d),raw(i),raw(s),raw(i),*map(raw, originals))
         for delta in (dict(managedPolicy="managed-trial-v1"), dict(aggregateMeteringVerified=False),
-                      dict(active=False), dict(origin="https://other.invalid"), dict(revision="z"*40),
+                      dict(internalOnly=False), dict(active=False), dict(origin="https://other.invalid"), dict(revision="z"*40),
                       dict(proxyPrivacyVerified=False), dict(networkControl=network_fixture()),
                       dict(networkControl=network_fixture("testers", "native-host-nsenter-v1")),
                       dict(workerBindingSHA256=s["workerBindingSHA256"]),

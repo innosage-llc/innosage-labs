@@ -10,20 +10,26 @@ See #398 and #407–#411.
 
 ## What the tester sees
 
-1. Install the designated privately assigned TestFlight release.
-2. **Continue with InnoSage** → paste the one-time private beta invite → Continue
-   with the named reviewed service. No Mac, terminal or router setup.
-   The app needs a fixed explicit reviewed build input for the staging origin;
-   an unconfigured build does not fake a connection.
-3. Select **Choose from last weekend** or a date range, then tap the local
-   photos to consider. The hosted build shows only the invite path. InnoSage
-   covers the review. There is no key, billing or computer setup on the phone.
-4. Check the selection count, destination, provider and data handling before
-   consenting. Compare the suggested group, replace a pick, reopen the locked
-   selection and share an original locally. Photos remains unchanged.
-5. Confirm originals/backup unaffected and saved local choices reopen. Try
-   explicit cancel/retry/decline audio, delete the review and revoke access.
-   Report model taste/first useful pick versus operational success separately.
+1. Open the preconfigured internal build. Choose photos from the local
+   library, allowing Photos access on first use. Selection works while
+   verification runs. Only the still frame of a Live Photo is included.
+2. Read what InnoSage and OpenAI receive and tap **Analyze**. InnoSage pays.
+   If access is unavailable, keep the selection and check again later.
+3. Compare the shortlist against alternatives. Keep or swap a pick, reopen
+   the review and share the selected local photo. No extra inference is
+   required. Delete a review or revoke the installation from Privacy.
+
+### Before any paid use
+
+Require [signed installation evidence](contracts/HOSTED.md) and separately
+verify the build is TestFlight Internal Only with manual assignment to the
+designated group. An App Attest key says nothing about the person or group.
+Record supported OS, actual production distribution and build fields on a
+physical iPhone using generated inputs and no paid work first. Confirm the
+signed values, hosted HTTPS, tenant denial, accounting, expiry and provider
+authority independently. Keep paid access closed on missing or uncertain
+evidence. A simulator, a synthetic signature or a successful build cannot
+establish device compatibility or model usefulness.
 
 ## Deployment choice and isolation
 
@@ -38,7 +44,7 @@ Keep unrelated forwarding, DNS and proxy configuration unchanged.
 No broad Cloudflare analytics/Zaraz/session replay or
 cache on any hosted media/auth/credential response. Check proxy/system logs
 do not contain invite, Authorization, key, user data, filenames or media.
-The TLS endpoint is Internet-reachable only after approval, invitation-bound;
+The TLS endpoint is Internet-reachable only after approval, installation-bound;
 no untrusted signup or unauthenticated data endpoints.
 
 Deploy the dedicated non-root gateway and exactly three tenant workers from
@@ -70,7 +76,7 @@ stable public origin and existing :8443 HTTPS owner without moving the
 unrelated :443 owner, subject to a fresh infrastructure preflight.
 
 The exact source contract is `https://photo-curator-staging.innosage.co:8443`. The iOS reviewed
-origin, invite parser, release/verification origin checks, exact backend
+origin, access verifier, release/verification origin checks, exact backend
 authority/Host validation, private forward and per-cohort proof must agree.
 Pin that exact HTTPS origin including port, keep normal public TLS
 verification and refuse redirects; do not accept both 443 and 8443, alternate
@@ -93,18 +99,18 @@ service verification remain separate operational evidence.
   no redirects, fallback, cache, sensitive logging or alternate provider.
   See backend/HOSTED_DEPLOYMENT.md for exact offline receipt checks.
 - Verify protected data storage: all role-specific mounts owner-only, distinct
-  vault/worker TLS identities and CSPRNG bootstrap/invite values, dedicated
+  vault/worker TLS identities and CSPRNG bootstrap values, dedicated
   encrypted-at-rest Docker data storage. The credential vault encrypts keys
   with its distinct per-worker vault key; the local job/media SQLite store
   requires underlying at-rest encryption and privacy controls (do not claim
   database-level encryption). Check actual active Docker disk location and
   protection separately. Client stores only the opaque device bearer in
   Keychain; managed project credentials stay in the approved worker mount,
-  never gateway/proxy logs. No provider key or tester invite is created until
+  never gateway/proxy logs. No provider key is created until
   the separate exact cohort/funding approval.
 - Independently verify the private canonical backend, unattended app-only
   renewal/restart behavior and bounded expiry before new ingress. Then prove
-  exact DNS/TLS, invite-only access, wrong-path and tenant denial, no public
+  exact DNS/TLS, proof-bound access, wrong-path and tenant denial, no public
   alternate cohort or fallback, no logging/retention surprises and existing
   route continuity. Endpoint activation is not TestFlight or paid-trial
   approval. Hold on any mismatch and fix forward with state intact.
@@ -143,7 +149,7 @@ Keep that probe unexecuted until separately authorized.
    protected per-tenant vault/credential/worker identity references and
    standard project terms. Do not create additional account keys or expose
    ingress without the required decision. No ambient key fallback.
-3. **Separate synthetic staging:** before any real tester invites, use a distinct
+3. **Separate synthetic staging:** before any tester deployment, use a distinct
    synthetic-only gateway registry and worker volumes/configuration (three
    dummy slots, one funded synthetic trial slot; do not reset or reuse its
    spend DB for real participants). Operator verifies actual active gateway/
@@ -152,7 +158,7 @@ Keep that probe unexecuted until separately authorized.
    cross-tenant same job IDs, restart and raw budget comparison. No external
    provider calls for this test. Bind the actual private evidence bytes,
    gateway configuration/instance, exact synthetic slot/invite digest, and
-   a fresh verified readback; no actual tester invite in this gateway.
+   a fresh verified readback; no actual tester installation in this gateway.
    Both the real Linux SDK confinement and exact IP-level namespace/egress
    negative probes must be observed in the operator deployment and current
    readback, not inferred from an image's unit tests.
@@ -168,8 +174,8 @@ Keep that probe unexecuted until separately authorized.
    No new paid admission after expiry; an already-admitted turn may settle
    afterwards and its durable budget/cleanup still applies. Preserve the
    original four files so TestFlight can re-check historical authorization.
-   Do not use an actual tester's
-   invite or a prior/lost claim; no blind retry. Only six generated local
+   Do not use a tester installation
+   or a prior/lost claim; no blind retry. Only six generated local
    Sunny Park still photos (no Live Photos or videos), no personal media, audio off, one review, meaningfully
    verified coverage/real usage, requested evidence, objective quality
    check, human override and export, originals unchanged, job/pair removal.
@@ -180,27 +186,27 @@ Keep that probe unexecuted until separately authorized.
    owner permission, preserve synthetic state and deactivate that scoped
    deployment, then install the exact reviewed distinct real-tester registry
    and worker state; re-check isolation and no credential/state carryover,
-   approved separate funding, exact invite roster and budget. Keep all real
-   invitations private and unclaimed until exact TestFlight availability.
+   approved separate funding, exact TestFlight audience and project expiry.
+   Start with three unused worker partitions and no tester invitations.
    Verify service origin/readback immediately before use.
 6. **Native delivery:** build the reviewed iOS client with the explicit
    approved staging HTTPS origin in its Info.plist and approved artwork,
-   app identity/version and existing cloud signing. Use standard App Store
-   Connect export, validate exact IPA/signature/manifest and actual staging
+   app identity/version and existing cloud signing. Use TestFlight Internal Only
+   export through App Store Connect, validate exact IPA/signature/manifest and actual staging
    deployment/synthetic proof against that revision, then exact first-upload/
    processed-unassigned/manual assignment gate. No external/automatic
    distribution, public review, new certificate/roles or legal declaration
    without corresponding authority. Real provider and physical device each
    require independent observation; never report availability from upload.
-7. **Test real value:** only after the full availability gate, deliver one
-   confidential expiring invite per approved participant by an authorized
-   channel (TestFlight enrollment alone does not authorize outreach or hosted
-   access). Each designated tester installs from that group, claims only their invite, selects a handful of consented media, completes
-   an actual AI review or clearly reports its blocker, compares/replaces one
-   pick and shares locally, reopens, deletes/revokes and reports usefulness.
-   Record sanitized timings, actual usage/limits, privacy and feedback with
-   no personal media or keys in the repository. Separate real usage,
-   transport, account eligibility, Apple installation and model taste.
+7. **Test real value.** After availability and separate authorization, ask
+   an existing tester to choose a photo from a recent outing to share.
+   Start from a clean install with no walkthrough or pre-granted Photos
+   access. Record unaided attempts and outcomes, where anyone got stuck,
+   launch, Analyze, first useful pick or none, why the tester kept or
+   changed it, and whether they would trust the next recommendation.
+   Verify sharing the corrected local original and reopening without more
+   inference. Keep observations private, separate from simulator timing.
+   Never collect photos or add analytics. Check originals and backups.
 
 Rollback: stop only the new scoped ingress and affected worker/gateway,
 revoke access with verified operator authority, retain exact state/ledger and

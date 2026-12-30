@@ -1,4 +1,4 @@
-"""One hosted worker per invited tester. Never exposed to the external proxy."""
+"""One hosted worker per installation. Never exposed to the external proxy."""
 import argparse
 import hashlib
 import hmac
@@ -106,6 +106,12 @@ class WorkerHandler(Handler):
             require(len(auth) == 1 and re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", auth[0]), 401)
             require(hmac.compare_digest(hashlib.sha256(auth[0][7:].encode()).hexdigest(),
                                         self.server.bootstrap), 401)
+            if self.command == "POST" and self.path in ("/internal/activate", "/internal/revoke"):
+                body = self._body()
+                fields(body, "owner")
+                if self.path == "/internal/revoke":
+                    return self.server.revoke(body["owner"])
+                return self.server.activate(body["owner"])
             if self.command == "POST" and self.path == "/internal/claim":
                 fields(self._body())
                 return self.server.claim()
@@ -168,7 +174,35 @@ class Worker(Service):
     def verify_request(self, request, client_address):
         return ipaddress.ip_address(client_address[0]) == self.gateway_ip
 
+    def activate(self, owner):
+        require(self.claim_enabled and self.ledger.sponsored and type(owner) is str
+                and re.fullmatch(r"[a-f0-9]{64}", owner), 401)
+        with self.claim_lock, self.ledger.lock, self.ledger.db:
+            db = self.ledger.db
+            if db.execute("SELECT 1 FROM hosted_claim").fetchone():
+                # An interrupted activation can resume, a revoked device cannot.
+                self.ledger.authorize(owner)
+            else:
+                require(not db.execute("SELECT 1 FROM devices").fetchone(), 409)
+                db.execute("INSERT INTO hosted_claim VALUES (1)")
+                db.execute("INSERT INTO devices VALUES (?,?)", (owner, self.ledger.scope))
+        return {"active": True}
+
+    def revoke(self, owner):
+        require(self.ledger.sponsored and type(owner) is str and re.fullmatch(r"[a-f0-9]{64}", owner), 401)
+        with self.claim_lock:
+            with self.ledger.lock, self.ledger.db:
+                db = self.ledger.db
+                # Persist a tombstone even before first activation. A lost
+                # acknowledgement can be retried without creating a device.
+                db.execute("INSERT OR IGNORE INTO hosted_claim VALUES (1)")
+                if not db.execute("SELECT 1 FROM devices").fetchone():
+                    return {"revoked": True}
+                self.ledger.authorize(owner)
+            return self.ledger.request(owner, "revoke", None, None)
+
     def claim(self):
+        require(not self.ledger.sponsored, 401)
         # Spare synthetic partitions must exist for a full cohort inventory,
         # but can never authorize a device, funding change or provider turn.
         require(self.claim_enabled, 503)

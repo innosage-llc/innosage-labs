@@ -107,6 +107,7 @@ def verify_approval(record, approved):
             and record["firstBuildOrderApproved"] is True
             and record["automaticDistribution"] is False and record["externalTesting"] is False
             and record["standardAppStoreConnect"] is True
+            and ("hostedOrigin" not in approved or record.get("testFlightInternalTestingOnly") is True)
             and exact_list(record["testerAccounts"], "authorized IDs") ==
             exact_list(approved["testerAccounts"], "expected IDs"), "written owner decision")
 

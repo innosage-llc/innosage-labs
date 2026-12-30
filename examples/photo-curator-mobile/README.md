@@ -1,7 +1,8 @@
 # Photo Curator Mobile
 
-In a configured private build, enter the InnoSage invitation, choose a
-weekend or date range and select the photos to review. InnoSage covers AI.
+In the internal build, choose similar photos and tap **Analyze**. InnoSage pays
+for the review. Compare a suggested pick, keep it or swap it, then reopen the
+review and share the chosen photo locally. See [internal access](HOSTED_TRIAL.md).
 The unconfigured build retains private Mac pairing and **Curate Last Weekend**.
 Check what will be sent and choose **Allow & start**. Review up to nine photos and Live Photos plus video picks,
 compare a burst, change the winner and share from the phone. Check the
@@ -11,7 +12,7 @@ The [iPhone app](ios/) handles Photos access, local previews, playback and
 output. The [server](backend/) holds decisions and runs either a free
 synthetic replay or the [Photo Curator v2.1 review skill](backend/review_support/SKILL.md)
 through the official Codex SDK and private App Server. No InnoSage account,
-relay or hosting is required for the self-hosted path. The invitation-only hosted path is subject to separate deployment and real-provider approval; it is not a public service. Optional personal-key funding remains available only on explicitly selected self-hosted services.
+relay or hosting is required for the self-hosted path. The private hosted path is subject to separate deployment and real-provider approval; it is not a public service. Optional personal-key funding remains available only on explicitly selected self-hosted services.
 
 <p>
   <img src="walkthrough/01-review.png" width="30%" alt="Sunny Park with 11 items reviewed, eight photos and three videos">

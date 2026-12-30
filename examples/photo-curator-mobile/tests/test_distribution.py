@@ -155,6 +155,9 @@ class Distribution(unittest.TestCase):
             def validate(opts, hash_value=digest):
                 verify_export(opts, "AAAAAAAAAA", ipa, app, hash_value)
             validate(options)
+            verify_export(options | dict(testFlightInternalTestingOnly=True), "AAAAAAAAAA", ipa, app, digest, internal=True)
+            with self.assertRaises(Hold):
+                verify_export(options, "AAAAAAAAAA", ipa, app, digest, internal=True)
             for wrong in [dict(destination="upload"), dict(signingStyle="manual"), dict(teamID="OTHERTEAM0"),
                           dict(method="release-testing"), dict(testFlightInternalTestingOnly=True),
                           dict(manageAppVersionAndBuildNumber=True), dict(uploadSymbols=1),

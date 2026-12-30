@@ -215,8 +215,12 @@ subprocess.run([sys.executable,'-B','-m','backend.hosted','initialize',
                 '--config','/run/role-config/config.json','--invites',str(p)],check=True)
 p.unlink()
 """
-        run("gateway-registry", mounts, service["user"], ["python", "-B", "-c", init],
-            data=json.dumps(invite))
+        if tester_inputs:
+            run("gateway-registry", mounts, service["user"], ["python", "-B", "-m", "backend.hosted",
+                "initialize", "--config", "/run/role-config/config.json"])
+        else:
+            run("gateway-registry", mounts, service["user"], ["python", "-B", "-c", init],
+                data=json.dumps(invite))
         received = run("gateway", mounts, service["user"], ["python", "-B", "-c", START, "gateway"])
         require(received.strip() == "READY", "gateway listener not verified")
         print("PASS gateway: shipping initialization and serve on isolated loopback", flush=True)

@@ -52,6 +52,35 @@ struct Workbench: View {
 
     var body: some View {
         Group {
+            if Endpoint.internalBuild && !library {
+                shortlist
+            } else {
+                browser
+            }
+        }
+        .onChange(of: job.picks.map(\.id)) { _, names in
+            selection.formIntersection(names)
+        }
+    }
+
+    @ViewBuilder private var shortlist: some View {
+        if !job.picks.isEmpty {
+            Text(Fixture.hosted ? "Simulated picks" : "Your shortlist").font(.title2.bold())
+                .accessibilityIdentifier("shortlist")
+            if job.decisions.count > job.picks.count {
+                Text("Tap a pick to compare it with the alternatives.").font(.subheadline)
+            }
+            photos(job.picks)
+        }
+        let others = job.decisions.filter { !$0.pick }
+        if !others.isEmpty {
+            Text("Alternatives").font(.title3.bold())
+            photos(others)
+        }
+    }
+
+    private var browser: some View {
+        Group {
             if library {
                 Text("Curated library").font(.title2.bold())
             } else if let event {
@@ -93,9 +122,6 @@ struct Workbench: View {
         .onChange(of: library) { _, _ in
             event = nil; scene = nil; filter = .all; lens = .events; status = .all
             searching = false; query = ""
-        }
-        .onChange(of: job.picks.map(\.id)) { _, names in
-            selection.formIntersection(names)
         }
         .onChange(of: lens) { _, _ in filter = .all; status = .all }
         .onChange(of: filter) { _, _ in scene = nil }

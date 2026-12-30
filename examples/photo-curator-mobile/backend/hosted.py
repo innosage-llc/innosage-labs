@@ -1,5 +1,7 @@
-"""Invite-only three-slot gateway; loopback behind a separately approved HTTPS proxy."""
+"""Per-installation gateway; loopback behind a separately approved HTTPS proxy."""
 import argparse
+import base64
+import hmac
 from contextlib import closing
 from dataclasses import dataclass
 import hashlib
@@ -18,6 +20,7 @@ import sys
 import threading
 import time
 
+from .app_attest import AppAttest, client_hash, key_id
 from .hosted_worker import LIMIT, secret_file
 from .protocol import MAX_BODY, Error, decode_body, fields, require, validate_action
 from .server import Handler, HOSTS
@@ -140,7 +143,7 @@ class Target:
 
 
 def validate_project(project):
-    fields(project, "authorization", "policy", "projectCents", "notBefore", "expiresAt")
+    fields(project, "authorization", "policy", "projectCents", "notBefore", "expiresAt", "appAttest")
     Sponsored(project["authorization"])
     require(project["policy"] == Sponsored.consent and type(project["projectCents"]) is int
             and HOLD // CENT <= project["projectCents"] <= 1_000_000
@@ -149,7 +152,7 @@ def validate_project(project):
 
 
 class Registry:
-    def __init__(self, state, targets, invites=None, *, clock=time.time, project=None):
+    def __init__(self, state, targets, invites=None, *, clock=time.time, project=None, initialize=False):
         if set(targets) != set(SLOTS) or len({(t.host,t.port) for t in targets.values()}) != 3:
             raise ValueError("exactly three distinct workers required")
         if len({t.pin for t in targets.values()}) != 3 or len({digest(t.bootstrap()) for t in targets.values()}) != 3:
@@ -158,6 +161,11 @@ class Registry:
         if project is not None:
             validate_project(project)
         self.project = dict(project) if project is not None else None
+        self.attest = AppAttest(project["appAttest"]) if project else None
+        self.challenges = {}
+        if (project and invites is not None) or (initialize and not project):
+            raise ValueError("separate synthetic and installation access")
+        create = initialize or invites is not None
         self.consent = Sponsored.consent if self.project else CONSENT
         self.lock = threading.Lock()
         self.dispatch_lock = threading.Lock()
@@ -165,9 +173,9 @@ class Registry:
         self.ownership.__enter__()
         try:
             file = state / "routes.sqlite"
-            if (invites is None) != file.exists() or file.is_symlink():
+            if create == file.exists() or file.is_symlink():
                 raise ValueError("explicit first initialization; never recreate route state")
-            fd = os.open(file, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if invites is not None else 0), 0o600)
+            fd = os.open(file, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if create else 0), 0o600)
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
@@ -176,16 +184,20 @@ class Registry:
                 os.close(fd)
             self.db = sqlite3.connect(file, check_same_thread=False)
             self.db.executescript("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;")
-            if invites is not None:
-                if set(invites) != set(SLOTS):
+            if create:
+                if not self.project and set(invites) != set(SLOTS):
                     raise ValueError("exact three preapproved invites required")
                 with self.db:
                     self.db.execute("CREATE TABLE funding_policy (binding TEXT NOT NULL)")
                     self.db.execute("INSERT INTO funding_policy VALUES (?)", (self._policy_binding(),))
                     self.db.execute("""CREATE TABLE slots (slot TEXT PRIMARY KEY, binding TEXT NOT NULL,
-                        invitation TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, consumed INTEGER NOT NULL,
+                        invitation TEXT UNIQUE, expires INTEGER NOT NULL, consumed INTEGER NOT NULL,
                         token TEXT UNIQUE)""")
                     for slot in SLOTS:
+                        if self.project:
+                            self.db.execute("INSERT INTO slots VALUES(?,?,NULL,?,0,NULL)",
+                                            (slot, targets[slot].binding(), project["expiresAt"]))
+                            continue
                         item = invites[slot]
                         fields(item, "digest", "expires")
                         require(type(item["digest"]) is str and DIGEST.fullmatch(item["digest"]))
@@ -193,12 +205,16 @@ class Registry:
                         self.db.execute("INSERT INTO slots VALUES(?,?,?,?,0,NULL)",
                                         (slot, targets[slot].binding(), item["digest"], item["expires"]))
                     if self.project:
+                        self.db.execute("""CREATE TABLE installations (
+                            key TEXT PRIMARY KEY, slot TEXT NOT NULL UNIQUE, point BLOB NOT NULL UNIQUE,
+                            counter INTEGER NOT NULL CHECK(counter >= 0),
+                            revoked INTEGER NOT NULL CHECK(revoked IN (0,1,2)))""")
                         self.db.execute("""CREATE TABLE project_accounting (
                             slot TEXT PRIMARY KEY, checkpoint TEXT NOT NULL, micros INTEGER NOT NULL,
                             awaiting INTEGER NOT NULL, held INTEGER NOT NULL)""")
                         self.db.executemany("INSERT INTO project_accounting VALUES(?,?,0,0,0)",
                                             [(slot, project["authorization"]) for slot in SLOTS])
-            if invites is not None or not self.project:
+            if create or not self.project:
                 with self.db:
                     self.db.execute("CREATE TABLE IF NOT EXISTS dispatch_pending "
                                     "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
@@ -211,6 +227,12 @@ class Registry:
             rows = self.db.execute("SELECT slot,binding FROM slots").fetchall()
             if dict(rows) != {slot: t.binding() for slot,t in targets.items()}:
                 raise ValueError("immutable slot bindings changed")
+            if self.project:
+                for slot, consumed, key, point, counter, revoked in self.db.execute(
+                        "SELECT slot,consumed,key,point,counter,revoked FROM slots LEFT JOIN installations USING(slot)"):
+                    require((consumed == 0 and key is None) or
+                            (consumed == 1 and key_id(point) == key and type(counter) is int and counter >= 0
+                             and revoked in (0, 1, 2)), 503)
         except BaseException:
             if hasattr(self,"db"):
                 self.db.close()
@@ -225,6 +247,7 @@ class Registry:
         self.ownership.__exit__(None,None,None)
 
     def claim(self, code):
+        require(not self.project, 401)
         require(type(code) is str and TOKEN.fullmatch(code), 401)
         with self.lock, self.db:
             row = self.db.execute("SELECT slot,expires,consumed FROM slots WHERE invitation=?", (digest(code),)).fetchone()
@@ -241,6 +264,93 @@ class Registry:
             self.db.execute("UPDATE slots SET token=? WHERE slot=? AND consumed=1 AND token IS NULL",
                             (digest(value["token"]),slot))
         return value
+
+    def challenge(self, key):
+        require(self.attest and type(key) is str and TOKEN.fullmatch(key), 401)
+        with self.lock:
+            now = time.monotonic()
+            self.challenges = {k: v for k, v in self.challenges.items() if v[1] > now}
+            require(len(self.challenges) < 512, 429)
+            registered = self.db.execute("SELECT 1 FROM installations WHERE key=?", (key,)).fetchone()
+            challenge = secrets.token_urlsafe(32)
+            self.challenges[challenge] = (key, now + 90)
+            return dict(challenge=challenge, registered=bool(registered))
+
+    def _consume(self, key, challenge):
+        require(self.attest and type(key) is str and TOKEN.fullmatch(key)
+                and type(challenge) is str and TOKEN.fullmatch(challenge), 401)
+        with self.lock:
+            pending = self.challenges.pop(challenge, None)
+        require(pending and pending[0] == key and pending[1] > time.monotonic(), 401)
+
+    def register(self, key, challenge, attestation):
+        self._consume(key, challenge)
+        point = self.attest.attest(key, attestation, client_hash("register", key, challenge))
+        # Reserve a worker once, before any external write. A lost reply is
+        # recoverable by the same key via a new challenge and signed request.
+        with self.lock, self.db:
+            require(self.project["notBefore"] <= self.clock() < self.project["expiresAt"], 410)
+            require(key_id(point) == key and
+                    not self.db.execute("SELECT 1 FROM installations WHERE key=?", (key,)).fetchone(), 401)
+            row = self.db.execute("SELECT slot FROM slots WHERE consumed=0 ORDER BY slot LIMIT 1").fetchone()
+            require(row, 429)
+            self.db.execute("INSERT INTO installations VALUES(?,?,?,0,0)", (key, row[0], point))
+            self.db.execute("UPDATE slots SET consumed=1 WHERE slot=?", row)
+        return {"registered": True}
+
+    def authenticate(self, key, challenge, assertion, method, path, body_digest, consent):
+        self._consume(key, challenge)
+        require(DIGEST.fullmatch(body_digest), 401)
+        revoking = method == "DELETE" and path == "/v1/device"
+        with self.lock:
+            row = self.db.execute("SELECT point,slot,token FROM installations JOIN slots USING(slot) "
+                                  "WHERE key=? AND (revoked=0 OR ?)", (key, revoking)).fetchone()
+        require(row and key_id(row[0]) == key, 401)
+        point, slot, recorded = row
+        counter = self.attest.assertion(point, assertion, client_hash(
+            "request", key, challenge, method, path, body_digest, consent))
+        with self.lock, self.db:
+            require(self.db.execute("UPDATE installations SET counter=? WHERE key=? AND counter<? "
+                                    "AND (revoked=0 OR ?)", (counter, key, counter, revoking)).rowcount == 1, 401)
+        # The phone's alias never authorizes a worker. Derive its separate,
+        # private credential only after verifying this exact request.
+        target = self.targets[slot]
+        bootstrap = target.bootstrap()
+        token = self._worker_token(bootstrap, key)
+        if revoking:
+            return target, token  # Never activate an installation merely to remove it.
+        if recorded is None:
+            result = target.call("POST", "/internal/activate", bootstrap, {"owner": digest(token)})
+            require(result == {"active": True}, 503)
+            with self.lock, self.db:
+                self.db.execute("UPDATE slots SET token=? WHERE slot=? AND token IS NULL", (digest(token), slot))
+        else:
+            require(recorded == digest(token), 401)
+        return target, token
+
+    @staticmethod
+    def _worker_token(bootstrap, key):
+        mac = hmac.digest(bootstrap.encode(), ("photo-curator-worker-v1/" + key).encode(), "sha256")
+        return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+    def revoke(self, slot):
+        # Block new signed work durably even if the worker cannot confirm
+        # deletion. Keep both the slot and its original metering consumed.
+        require(self.project and slot in self.targets, 401)
+        with self.lock, self.db:
+            row = self.db.execute("SELECT key,revoked FROM installations WHERE slot=?", (slot,)).fetchone()
+            require(row, 404)
+            if row[1] == 2:
+                return {"revoked": True}
+            self.db.execute("UPDATE installations SET revoked=1 WHERE slot=?", (slot,))
+        target = self.targets[slot]
+        bootstrap = target.bootstrap()
+        token = self._worker_token(bootstrap, row[0])
+        response = target.call("POST", "/internal/revoke", bootstrap, {"owner": digest(token)})
+        require(response == {"revoked": True}, 503)
+        with self.lock, self.db:
+            self.db.execute("UPDATE installations SET revoked=2 WHERE slot=?", (slot,))
+        return response
 
     def target(self, token):
         with self.lock:
@@ -372,6 +482,8 @@ class Registry:
             options = {}
             with self.lock, self.db:
                 if self.project:
+                    require(self.db.execute("SELECT 1 FROM installations WHERE slot=? AND revoked=0",
+                                            (slot,)).fetchone(), 401)
                     head, = self.db.execute("SELECT checkpoint FROM project_accounting WHERE slot=?", (slot,)).fetchone()
                     next_head = secrets.token_hex(32)
                     options["dispatch"] = head + ":" + next_head
@@ -398,7 +510,7 @@ class Registry:
             self.dispatch_lock.release()
 
 
-def inventory(state, authority, targets):
+def inventory(state, authority, targets, project=None):
     """Consistent read-only route issuance receipt, not current worker authentication."""
     require(authority == HOSTED_AUTHORITY and set(targets) == set(SLOTS))
     file = state / "routes.sqlite"
@@ -411,29 +523,39 @@ def inventory(state, authority, targets):
     with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
+        if project:
+            require(db.execute("SELECT binding FROM funding_policy").fetchall() ==
+                    [(digest(json.dumps(project, sort_keys=True)),)], 503)
         rows = db.execute("SELECT slot,binding,invitation,expires,consumed,token IS NOT NULL FROM slots ORDER BY slot").fetchall()
         require(len(rows) == 3 and {r[0]:r[1] for r in rows} == expected)
         slots = {}
         for slot, _, invitation, expires, consumed, registered in rows:
-            require(type(invitation) is str and DIGEST.fullmatch(invitation)
+            require((invitation is None if project else type(invitation) is str and DIGEST.fullmatch(invitation))
                     and type(expires) is int and consumed in (0, 1) and registered in (0, 1)
                     and (not registered or consumed))
-            slots[slot] = {"inviteSHA256": invitation, "consumed": bool(consumed), "expires": expires,
-                           "hasRecordedRouteToken": bool(registered)}
+            slots[slot] = {"consumed": bool(consumed), "expires": expires, "hasRecordedRouteToken": bool(registered)}
+            if project:
+                require(expires == project["expiresAt"] and consumed == db.execute(
+                    "SELECT count(*) FROM installations WHERE slot=?", (slot,)).fetchone()[0])
+            else:
+                slots[slot]["inviteSHA256"] = invitation
     binding = digest(json.dumps({"authority":authority,"workers":expected}, sort_keys=True,
                                 separators=(",", ":")))
-    return {"authority":authority, "workerBindingSHA256":binding, "slots":slots,
-            "observedAt":int(time.time())}
+    result = {"authority":authority, "workerBindingSHA256":binding, "slots":slots, "observedAt":int(time.time())}
+    if project:
+        result["appAttest"] = project["appAttest"]
+    return result
 
 
 class GatewayHandler(Handler):
-    def _body(self):
-        limit = {"/v3/invite/claim": 512}.get(self.path)
+    def _body(self, expected_digest=None):
+        limit = {"/v3/invite/claim": 512, "/v3/device/challenge": 512,
+                 "/v3/device/register": 33792}.get(self.path)
         if limit is not None and self.command == "POST":
             lengths = self.headers.get_all("Content-Length", [])
             require(len(lengths) == 1 and re.fullmatch(r"[0-9]{1,12}", lengths[0]))
             require(int(lengths[0]) <= limit, 413)
-        return super()._body()
+        return super()._body(expected_digest)
 
     def _route(self):
         require(self.headers.get_all("Host", []) == [self.server.authority])
@@ -441,7 +563,17 @@ class GatewayHandler(Handler):
                         ("Transfer-Encoding","Content-Encoding","Expect","Origin")))
         require(len(self.path) <= 200 and re.fullmatch(r"/[A-Za-z0-9/_-]+",self.path)
                 and "//" not in self.requestline)
+        registry = self.server.registry
+        if self.command == "POST" and self.path in ("/v3/device/challenge", "/v3/device/register"):
+            require(registry.attest and not self.headers.get_all("Authorization", []), 401)
+            body = self._body()
+            if self.path == "/v3/device/challenge":
+                fields(body, "key")
+                return registry.challenge(body["key"])
+            fields(body, "key", "challenge", "attestation")
+            return registry.register(**body)
         if self.command == "POST" and self.path == "/v3/invite/claim":
+            require(not registry.project, 401)
             require(not self.headers.get_all("Authorization",[]))
             body = self._body()
             fields(body,"code")
@@ -450,13 +582,29 @@ class GatewayHandler(Handler):
         auth = self.headers.get_all("Authorization",[])
         require(len(auth)==1 and auth[0].startswith("Bearer ") and TOKEN.fullmatch(auth[0][7:]),401)
         token = auth[0][7:]
-        target = self.server.registry.target(token)
         proofs = self.headers.get_all("X-Curator-Consent",[])
         audits = self.headers.get_all("X-Curator-Settings",[])
         require(proofs in ([],[self.server.registry.consent]) and audits in ([],["1"]),403)
-        body = self._body()
+        expected_digest = None
+        if registry.attest:
+            def single(name):
+                values = self.headers.get_all("X-Curator-" + name, [])
+                require(len(values) == 1, 401)
+                return values[0]
+            require(audits == ["1"], 401)
+            expected_digest = single("Body")
+            target, token = registry.authenticate(token, single("Challenge"), single("Assertion"),
+                                                   self.command, self.path, expected_digest,
+                                                   proofs[0] if proofs else "")
+            if self.command != "POST":
+                require(expected_digest == digest(""), 401)
+        else:
+            target = registry.target(token)
+        body = self._body(expected_digest)
         consent = proofs[0] if proofs else None
         settings = audits == ["1"]
+        if registry.attest and self.path == "/v1/device":
+            return registry.revoke(next(slot for slot, worker in registry.targets.items() if worker is target))
         if self.server.registry.project and self.path in ("/v1/budget", "/v2/budget"):
             return self.server.registry.terms(target, token)
         if paid_route(self.command, self.path, body):
@@ -499,10 +647,13 @@ class Gateway(socketserver.ThreadingTCPServer):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("initialize","serve","budget","inventory","dispatch-status"))
+    parser.add_argument("command", choices=("initialize","serve","budget","inventory","dispatch-status","revoke-installation"))
     parser.add_argument("--config",type=Path,required=True)
     parser.add_argument("--invites",type=Path)
+    parser.add_argument("--slot", choices=SLOTS)
     args=parser.parse_args()
+    if (args.command == "revoke-installation") != bool(args.slot):
+        parser.error("Only revoke-installation requires a worker slot")
     os.umask(0o077)
     cfg=json.loads(secret_file(args.config))
     fields(cfg,"state","authority","port","workers", *(("projectFile",) if "projectFile" in cfg else ()))
@@ -515,18 +666,21 @@ def main():
     for slot,item in cfg["workers"].items():
         fields(item,"host","port","pin","certificate","bootstrapFile")
         targets[slot]=Target(item["host"],item["port"],item["pin"],Path(item["certificate"]),Path(item["bootstrapFile"]))
-    if (args.command=="initialize") != (args.invites is not None):
+    if (args.command=="initialize" and project is None) != (args.invites is not None):
         raise ValueError("first initialization requires exact invite digest file")
     invites=json.loads(secret_file(args.invites)) if args.invites else None
     if args.command == "inventory":
-        print(json.dumps(inventory(Path(cfg["state"]), cfg["authority"], targets), sort_keys=True))
+        print(json.dumps(inventory(Path(cfg["state"]), cfg["authority"], targets, project), sort_keys=True))
         return
-    with closing(Registry(Path(cfg["state"]),targets,invites,project=project)) as registry:
+    with closing(Registry(Path(cfg["state"]),targets,invites,project=project,
+                          initialize=bool(project and args.command == "initialize"))) as registry:
         if args.command=="serve":
             if not cfg["port"]:
                 raise ValueError("fixed loopback port required")
             with Gateway(registry,cfg["port"],cfg["authority"]) as gateway:
                 gateway.serve_forever()
+        elif args.command=="revoke-installation":
+            print(json.dumps(registry.revoke(args.slot)))
         elif args.command=="budget":
             print(json.dumps(registry.budget()))
         elif args.command=="dispatch-status":

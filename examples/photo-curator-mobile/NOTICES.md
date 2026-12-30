@@ -23,3 +23,11 @@ Install the [pinned Python dependencies](backend/requirements.txt) from their or
 | [python-qrcode](https://github.com/lincolnloop/python-qrcode) | BSD-3-Clause |
 
 Python, the Docker base image, FFmpeg/FFprobe, the browser and its automation software, Apple SDKs and Xcode come from their respective distributors. FFmpeg license terms depend on the installed build. The example includes no SDK signing identities, commercial hosting rights, account access or API usage credits.
+
+## App Attest trust anchor
+
+[apple_app_attest.pem](backend/apple_app_attest.pem) is Apple's public [App
+Attestation Root CA certificate](https://www.apple.com/certificateauthority/Apple_App_Attestation_Root_CA.pem).
+It contains only the public trust anchor, distributed by Apple for App Attest
+verification. Its DER SHA-256 is pinned in the verifier. No Apple SDK, signer
+or private key is included.

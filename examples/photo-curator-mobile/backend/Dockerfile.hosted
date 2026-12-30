@@ -5,7 +5,7 @@ WORKDIR /app
 COPY backend/requirements.txt ./backend/
 RUN python -m pip install --no-cache-dir --disable-pip-version-check -r backend/requirements.txt \
     && python -m pip check
-COPY backend/credentials.py backend/comparison.py backend/hosted.py backend/hosted_deploy_runtime.py backend/hosted_worker.py backend/jobs.py backend/protocol.py backend/replay.py backend/reviewer.py backend/server.py backend/storage.py ./backend/
+COPY backend/app_attest.py backend/apple_app_attest.pem backend/credentials.py backend/comparison.py backend/hosted.py backend/hosted_deploy_runtime.py backend/hosted_worker.py backend/jobs.py backend/protocol.py backend/replay.py backend/reviewer.py backend/server.py backend/storage.py ./backend/
 COPY backend/review_support/answer.py backend/review_support/evidence.py backend/review_support/transport.py backend/review_support/turn.py backend/review_support/linux_sandbox.py backend/review_support/SKILL.md ./backend/review_support/
 RUN chmod -R a=rX /app/backend
 USER 10001:10001

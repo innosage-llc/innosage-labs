@@ -15,7 +15,7 @@ struct WeekendApp: App {
                         Label("Library locked", systemImage: "lock")
                     } description: { Text("Unlock the phone to read your reviews.") }
                     actions: { Button("Try again") { app.foreground() } }
-                } else if app.connection == nil {
+                } else if app.connection == nil && !Endpoint.internalBuild {
                     PairingHome()
                 } else {
                     NavigationStack(path: $app.path) {
@@ -34,11 +34,9 @@ struct WeekendApp: App {
                     Group {
                         switch sheet {
                         case .camera: CameraSheet()
-                        case .invite: InviteSheet()
                         case .aiService: AIServiceSheet()
                         case .pairing: PairOffer()
                         case .dates: DateSelection()
-                        case .selection: LocalSelection()
                         case .approve: Consent().id(app.offerRevision)
                         case .connection: ConnectionSheet()
                         case .output: Delivery()
@@ -163,22 +161,8 @@ struct PairingHome: View {
                     .accessibilityHidden(true)
                 }
                 Text("Photo Curator").font(.system(.largeTitle, design: .serif).bold())
-                if !Fixture.active || Fixture.hosted {
-                    Text(Endpoint.hostedOrigin == nil
-                         ? "Choose photos, compare the picks and share your favorites."
-                         : "Choose photos, compare the picks and share your favorites. InnoSage covers the AI review.")
-                    Primary("Continue with InnoSage", "cloud", "hostedWelcome") { app.sheet = .invite }
-                        .disabled(app.busy || Endpoint.hostedOrigin == nil)
-                    Text(Endpoint.hostedOrigin == nil
-                         ? "Private beta is not configured in this build."
-                         : "Use the private invitation you received. Photos stay local until you approve a review.")
-                        .font(.subheadline).foregroundStyle(Color.curatorSupportingText)
-                }
-                if Endpoint.hostedOrigin == nil || (Fixture.active && !Fixture.hosted) {
-                    selfHost
-                } else if app.busy {
-                    ProgressView("Accepting invitation…")
-                }
+                Text("Choose photos, compare the picks and share your favorites.")
+                selfHost
             }
             .frame(maxWidth: 500)
             .padding(24)
@@ -329,62 +313,79 @@ struct LibraryHome: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
-                if let connection = app.connection { Destination(endpoint: connection.endpoint) }
-                if !Fixture.active && app.access == .blocked {
-                    Text("Photos access is off. Allow access to find local photos and videos.")
-                    SettingsLink()
+                if Endpoint.internalBuild {
+                    HostedSelection(choosing: $choosing)
                 } else {
-                    if !Fixture.active && app.access == .limited {
-                        Text("Only the items you’ve allowed are visible.")
-                        Button("Manage selected photos") { choosing = true }.frame(minHeight: 44)
-                    }
-                    Primary(app.connection?.endpoint.hosted == true ? "Choose from last weekend" : "Curate Last Weekend", "calendar", "lastWeekend") { app.prepare(.last()) }
-                        .disabled(app.serviceBlocked)
-                    if app.serviceBlocked {
-                        Text("AI is unavailable. Saved picks remain available.")
-                        Button("Check AI service") { app.sheet = .aiService }.frame(minHeight: 44)
-                    }
-                    if !Fixture.active {
-                        Button("Choose dates") { app.sheet = .dates }.disabled(app.serviceBlocked)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    }
+                    selfHosted
                 }
-                if app.busy && app.active == nil { ProgressView("Working locally…") }
-                Text("Saved reviews").font(.title2.bold()).padding(.top, 10)
-                if app.reviews.isEmpty {
-                    Text(Fixture.active ? "The Sunny Park sample is ready for a test run." :
-                            "Reviews saved here keep your choices and link back to the originals in Photos.")
-                        .foregroundStyle(Color.curatorSupportingText)
-                }
-                ForEach(app.reviews) { review in
-                    Button { app.open(review.id) } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 3) {
-                                let picks = review.job?.picks.compactMap { review.catalog[$0.id] } ?? []
-                                ForEach(Array((picks.isEmpty ? review.catalog.items : picks).prefix(3))) { item in
-                                    Thumbnail(item: item)
-                                }
-                            }.clipShape(RoundedRectangle(cornerRadius: 14))
-                            Text(review.catalog.title).font(.headline)
-                            Text("\(review.job?.reviewed ?? 0) of \(review.catalog.items.count) reviewed · \(review.job?.status.rawValue ?? "interrupted")")
-                                .font(.subheadline).foregroundStyle(Color.curatorSupportingText)
-                            if review.canContinue || review.job == nil {
-                                Label("Open to continue", systemImage: "arrow.right").font(.subheadline.weight(.medium))
-                            }
-                        }
-                    }.buttonStyle(.plain)
-                        .accessibilityIdentifier(review.id == app.reviews.first?.id ? "openLatest" : "openReview")
-                }
+                savedReviews
             }
-            .disabled(app.busy)
             .padding()
         }
-        .navigationTitle("Weekends")
+        .navigationTitle(Endpoint.internalBuild ? "Choose photos" : "Weekends")
         .toolbar {
-            Button("Connection", systemImage: "server.rack") { app.sheet = .connection }
-                .accessibilityIdentifier("connection")
+            if app.connection != nil {
+                Button(Endpoint.internalBuild ? "Privacy" : "Connection", systemImage: "lock.shield") { app.sheet = .connection }
+                    .accessibilityIdentifier("connection")
+            }
         }
         .sheet(isPresented: $choosing) { LimitedLibrary() }
+    }
+
+    private var selfHosted: some View {
+        Group {
+            if let connection = app.connection { Destination(endpoint: connection.endpoint) }
+            if !Fixture.active && app.access == .blocked {
+                Text("Photos access is off. Allow access to find local photos and videos.")
+                SettingsLink()
+            } else {
+                if !Fixture.active && app.access == .limited {
+                    Text("Only the items you’ve allowed are visible.")
+                    Button("Manage selected photos") { choosing = true }.frame(minHeight: 44)
+                }
+                Primary("Curate Last Weekend", "calendar", "lastWeekend") { app.prepare(.last()) }
+                    .disabled(app.serviceBlocked)
+                if app.serviceBlocked {
+                    Text("AI is unavailable. Saved picks remain available.")
+                    Button("Check AI service") { app.sheet = .aiService }.frame(minHeight: 44)
+                }
+                if !Fixture.active {
+                    Button("Choose dates") { app.sheet = .dates }.disabled(app.serviceBlocked)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
+            if app.busy && app.active == nil { ProgressView("Working locally…") }
+        }.disabled(app.busy)
+    }
+
+    private var savedReviews: some View {
+        Group {
+            Text("Saved reviews").font(.title2.bold()).padding(.top, 10)
+            if app.reviews.isEmpty {
+                Text(Fixture.active && !Fixture.hosted ? "The Sunny Park sample is ready for a test run." :
+                        "Reviews saved here keep your choices and link back to the originals in Photos.")
+                    .foregroundStyle(Color.curatorSupportingText)
+            }
+            ForEach(app.reviews) { review in
+                Button { app.open(review.id) } label: {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 3) {
+                            let picks = review.job?.picks.compactMap { review.catalog[$0.id] } ?? []
+                            ForEach(Array((picks.isEmpty ? review.catalog.items : picks).prefix(3))) { item in
+                                Thumbnail(item: item)
+                            }
+                        }.clipShape(RoundedRectangle(cornerRadius: 14))
+                        Text(review.catalog.title).font(.headline)
+                        Text("\(review.job?.reviewed ?? 0) of \(review.catalog.items.count) reviewed · \(review.job?.status.rawValue ?? "interrupted")")
+                            .font(.subheadline).foregroundStyle(Color.curatorSupportingText)
+                        if review.canContinue || review.job == nil {
+                            Label("Open to continue", systemImage: "arrow.right").font(.subheadline.weight(.medium))
+                        }
+                    }
+                }.buttonStyle(.plain)
+                    .accessibilityIdentifier(review.id == app.reviews.first?.id ? "openLatest" : "openReview")
+            }
+        }.disabled(app.busy)
     }
 }
 
@@ -398,47 +399,6 @@ private struct LimitedLibrary: UIViewControllerRepresentable {
         return host
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) {}
-}
-
-struct LocalSelection: View {
-    @Environment(Curator.self) private var app
-    @State private var selected = Set<String>()
-
-    var body: some View {
-        if let catalog = app.offer {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(catalog.title).font(.headline)
-                    Text("Choose the items to review. Nothing leaves this iPhone until you give permission.")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 6)], spacing: 6) {
-                        ForEach(catalog.items) { item in
-                            let chosen = selected.contains(item.id)
-                            Button {
-                                if chosen { selected.remove(item.id) } else { selected.insert(item.id) }
-                            } label: {
-                                Thumbnail(item: item, edge: 240)
-                                    .overlay(alignment: .bottomTrailing) {
-                                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-                                            .font(.title2).foregroundStyle(.white, Color.curator)
-                                            .background(.black.opacity(0.5), in: Circle()).padding(6)
-                                    }
-                            }
-                            .buttonStyle(.plain).disabled(!item.asset.available)
-                            .accessibilityLabel("\(item.asset.kind.label) \(item.id) at \(item.asset.time)")
-                            .accessibilityAddTraits(chosen ? .isSelected : [])
-                            .accessibilityIdentifier("choose-\(item.id)")
-                        }
-                    }
-                }.padding()
-            }
-            .safeAreaInset(edge: .bottom) {
-                Primary("Review selection (\(selected.count))", "arrow.right", "confirmSelection") {
-                    app.choose(selected)
-                }.disabled(selected.isEmpty).padding().background(.bar)
-            }
-            .navigationTitle("Choose local photos")
-        }
-    }
 }
 
 struct DateSelection: View {
@@ -573,7 +533,7 @@ struct ConnectionSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Destination(endpoint: endpoint)
-                    if endpoint.mode == .live {
+                    if endpoint.mode == .live && !endpoint.hosted {
                         Button("AI Service", systemImage: "sparkles") { app.sheet = .aiService }
                             .accessibilityIdentifier("aiService")
                     }
@@ -584,7 +544,7 @@ struct ConnectionSheet: View {
                             Button("Revoke and clear", role: .destructive) { app.revoke() }
                                 .accessibilityIdentifier("confirmRevoke")
                         }
-                    Text("Server unreachable or certificate changed? You can forget the connection locally. The server will still hold your pairing and reviews.")
+                    Text(endpoint.hosted ? "Forgetting removes your reviews from this iPhone only. Server data and access will remain until revoked." : "Server unreachable or certificate changed? You can forget the connection locally. The server will still hold your pairing and reviews.")
                         .font(.footnote).foregroundStyle(Color.curatorSupportingText)
                     DestructiveAction("Forget on this phone only") { forgetting = true }.frame(minHeight: 44)
                         .confirmationDialog("Clear this phone’s library and pairing without revoking server access?",
@@ -598,35 +558,6 @@ struct ConnectionSheet: View {
     }
 }
 
-
-struct InviteSheet: View {
-    @Environment(Curator.self) private var app
-    @State private var code = ""
-    @FocusState private var editingCode: Bool
-    var body: some View {
-        Form {
-            Text("InnoSage private beta").font(.title2.bold())
-            SecureField("Private invite", text: $code)
-                .textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .focused($editingCode)
-                .submitLabel(.done)
-                .onSubmit { editingCode = false }
-                .accessibilityIdentifier("inviteCode")
-            Text("Paste your one-time code or invitation link. Accepting sends no photos and starts no review.")
-                .font(.subheadline)
-            Primary("Accept invite", "link", "claimInvite") {
-                let submitted = code
-                code = ""
-                app.claimInvite(submitted)
-            }.disabled(app.busy || Endpoint.hostedOrigin == nil || (try? Endpoint.inviteCode(code)) == nil)
-            Text("If acceptance is interrupted, ask the beta operator to revoke any lost connection and issue a new invite. It is never retried automatically.")
-                .font(.footnote)
-        }
-        .scrollDismissesKeyboard(.immediately)
-        .navigationTitle("Private invitation")
-        .onDisappear { code = "" }
-    }
-}
 
 struct AIServiceSheet: View {
     @Environment(Curator.self) private var app

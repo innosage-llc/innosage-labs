@@ -21,7 +21,7 @@ from backend.protocol import Error
 from backend.storage import HOLD, Ledger, Sponsored, database, private_state
 from backend.test_recovery import final
 from backend.test_server import job, upload
-from fixtures.hosted import hosted, serve
+from fixtures.hosted import SimulatedPhone, hosted, serve
 from scripts.prepare_hosted_project import prepare
 
 
@@ -31,17 +31,33 @@ class SponsoredReview(unittest.TestCase):
         endpoint, self.counts, self.registry, self.workers = self.enterContext(hosted(self.root, **options))
         self.port = urlsplit(endpoint["origin"]).port
         self.trust = ssl.create_default_context(cafile=str(self.root / "identity.pem"))
-        self.tokens = {s: self.call("POST", "/v3/invite/claim", body=dict(code=s*43))["token"] for s in SLOTS}
+        self.phones = {s: SimulatedPhone() for s in SLOTS}
+        for phone in self.phones.values():
+            nonce = self.call("POST", "/v3/device/challenge", body=dict(key=phone.key))
+            self.assertFalse(nonce["registered"])
+            self.call("POST", "/v3/device/register", body=phone.registration(nonce["challenge"]))
 
-    def call(self, method, path, slot=None, body=None, status=200, consent=Sponsored.consent):
+    def call(self, method, path, slot=None, body=None, status=200, consent=Sponsored.consent, *,
+             outgoing=None, omit=None):
         link = http.client.HTTPSConnection("127.0.0.1", self.port, context=self.trust, timeout=6)
         headers = {"Content-Type": "application/json", "X-Curator-Settings": "1"}
-        if slot:
-            headers["Authorization"] = "Bearer " + self.tokens[slot]
         if method == "POST" and slot and consent:
             headers["X-Curator-Consent"] = consent
+        if slot:
+            phone = self.phones[slot]
+            nonce = self.call("POST", "/v3/device/challenge", body=dict(key=phone.key))
+            self.assertTrue(nonce["registered"])
+            checksum = digest(json.dumps(body) if body is not None else "")
+            headers["Authorization"] = "Bearer " + phone.key
+            headers["X-Curator-Challenge"] = nonce["challenge"]
+            headers["X-Curator-Body"] = checksum
+            headers["X-Curator-Assertion"] = phone.assertion(
+                nonce["challenge"], method, path, checksum, headers.get("X-Curator-Consent", ""))
         try:
-            link.request(method, path, None if body is None else json.dumps(body), headers)
+            if omit:
+                del headers[omit]
+            payload = outgoing if outgoing is not None else body
+            link.request(method, path, None if payload is None else json.dumps(payload), headers)
             response = link.getresponse()
             self.assertEqual(response.status, status, path)
             self.assertEqual(response.getheader("Cache-Control"), "no-store")
@@ -65,7 +81,17 @@ class SponsoredReview(unittest.TestCase):
             time.sleep(.01)
         self.fail("Missing settlement")
 
-    def test_shared_capacity_not_aliased_to_an_invite_or_review(self):
+    def test_exact_request_required_before_accepting_a_review(self):
+        self.start()
+        body = job(count=1)
+        for omitted in ("X-Curator-Assertion", "X-Curator-Body", "X-Curator-Challenge", "X-Curator-Settings"):
+            self.call("POST", "/v2/jobs", "a", body, omit=omitted, status=401)
+        self.call("POST", "/v2/jobs", "a", body, outgoing=job(count=2), status=401)
+        self.assertEqual(self.counts["creates"], 0)
+        self.assertEqual(self.counts["simulatedCalls"], 0)
+        self.assertEqual(self.registry.budget()["reservedOrSpentMicros"], 0)
+
+    def test_shared_capacity_not_aliased_to_an_installation_or_review(self):
         def review(**kw):
             result = final(**kw)
             result["usage"]["usd"] = .40
@@ -248,7 +274,7 @@ class ProjectRecovery(unittest.TestCase):
             project, targets = registry.project, registry.targets
             options = {slot: dict(credentials=w.ledger.credentials, project=w.ledger.limits)
                        for slot, w in workers.items()}
-            first, second = (registry.claim(slot * 43)["token"] for slot in "ab")
+            first, second = (SimulatedPhone().worker_token(registry) for slot in "ab")
             state, snapshot = root / "worker-a/state", root / "snapshot"
             with workers["a"].ledger.lock:
                 shutil.copytree(state, snapshot, ignore=shutil.ignore_patterns("owner.lock"))
@@ -304,7 +330,7 @@ class ProjectRecovery(unittest.TestCase):
 
     def test_zero_spend_still_requires_dispatch_continuity(self):
         with hosted(self.root()) as (_, _, registry, workers):
-            token = registry.claim("a" * 43)["token"]
+            token = SimulatedPhone().worker_token(registry)
             target = registry.target(token)
             with self.assertRaises(Error):
                 target.call("POST", "/v2/jobs", token, job(count=1), Sponsored.consent)

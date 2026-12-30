@@ -59,7 +59,7 @@
 			INFOPLIST_FILE = HostedConfig.plist;
 			INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 			INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-			INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Review the photos and videos you allow from dates you choose, and mark favorites only with permission.";
+			INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose photos or videos to review, compare picks and share originals. Favorites change only with your permission.";
 			INFOPLIST_KEY_NSCameraUsageDescription = "Scan the pairing code shown by your own server.";
 			INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect directly to the photo review server you choose.";
 			INFOPLIST_KEY_PHPhotoLibraryPreventAutomaticLimitedAccessAlert = YES;
@@ -77,7 +77,7 @@
 			INFOPLIST_FILE = HostedConfig.plist;
 			INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 			INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-			INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Review the photos and videos you allow from dates you choose, and mark favorites only with permission.";
+			INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose photos or videos to review, compare picks and share originals. Favorites change only with your permission.";
 			INFOPLIST_KEY_NSCameraUsageDescription = "Scan the pairing code shown by your own server.";
 			INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect directly to the photo review server you choose.";
 			INFOPLIST_KEY_PHPhotoLibraryPreventAutomaticLimitedAccessAlert = YES;

@@ -4,7 +4,7 @@ import AVKit
 
 @MainActor @Observable final class Curator {
     enum Sheet: String, Identifiable {
-        case camera, pairing, dates, selection, approve, connection, output, reassess, invite, aiService
+        case camera, pairing, dates, approve, connection, output, reassess, aiService
         var id: String { rawValue }
     }
 
@@ -54,9 +54,9 @@ import AVKit
     private let uploadEvidence: EvidenceRequest
     private let createJob: CreateRequest
     private let requestJob: JobRequest
-    private let requestClaim: @MainActor (String) async throws -> Connection
+    private let bootstrap: @MainActor (Connection?) async throws -> Connection
+    private(set) var verificationIssue: String?
     private let persistConnection: @MainActor (Connection) throws -> Void
-    private let revokeClaim: @MainActor (Connection) async throws -> Void
     private let requestService: @MainActor (API) async throws -> ServiceStatus?
     private let requestBudget: @MainActor (API) async throws -> Budget
     private let readConnection: () throws -> Connection?
@@ -65,7 +65,7 @@ import AVKit
     var sheet: Sheet? {
         didSet {
             if oldValue == .pairing && sheet != .pairing { scan = nil }
-            if (oldValue == .approve || oldValue == .selection) && sheet != .approve && sheet != .selection {
+            if oldValue == .approve && sheet != .approve {
                 offer = nil
                 returningID = nil
                 offerWarning = nil
@@ -81,10 +81,9 @@ import AVKit
     var sceneActive = true
     var selected: Review? { reviews.first { $0.id == path.first } }
 
-    init(readConnection: @escaping () throws -> Connection? = Keychain.read,
-         requestClaim: @escaping @MainActor (String) async throws -> Connection = Connection.claim,
+    init(readConnection: @escaping () throws -> Connection? = DeviceAccess.read,
+         bootstrap: @escaping @MainActor (Connection?) async throws -> Connection = DeviceAccess.bootstrap,
          persistConnection: @escaping @MainActor (Connection) throws -> Void = Keychain.save,
-         revokeClaim: @escaping @MainActor (Connection) async throws -> Void = { try await $0.api.remove() },
          requestService: @escaping @MainActor (API) async throws -> ServiceStatus? = { try await $0.service() },
          requestBudget: @escaping @MainActor (API) async throws -> Budget = { try await $0.budget() },
          sampleEvidence: @escaping EvidenceSample = { media, request, item, audio in
@@ -100,9 +99,8 @@ import AVKit
          }) {
         self.sampleEvidence = sampleEvidence
         self.uploadEvidence = uploadEvidence
-        self.requestClaim = requestClaim
+        self.bootstrap = bootstrap
         self.persistConnection = persistConnection
-        self.revokeClaim = revokeClaim
         self.requestService = requestService
         self.requestBudget = requestBudget
         self.readConnection = readConnection
@@ -132,10 +130,14 @@ import AVKit
     }
 
     func foreground() {
+        let returning = !sceneActive
         sceneActive = true
         access = Access.photos()
         if !loaded { restore() }
-        if connection?.endpoint.mode == .live { refreshService() }
+        if Endpoint.internalBuild && connection?.endpoint.hosted != false {
+            // Dismissing a system permission sheet is not a new launch.
+            if returning || (!serviceChecked && verificationIssue == nil) { verifyInstallation() }
+        } else if connection?.endpoint.mode == .live { refreshService() }
     }
 
     func pause() {
@@ -154,7 +156,7 @@ import AVKit
         pause()
         offer = nil
         scan = nil
-        if sheet == .selection || sheet == .approve || sheet == .pairing || sheet == .camera || sheet == .invite || sheet == .aiService { sheet = nil }
+        if sheet == .approve || sheet == .pairing || sheet == .camera || sheet == .aiService { sheet = nil }
     }
 
     private func perform(_ id: String? = nil, _ work: @escaping @MainActor () async throws -> Void) {
@@ -243,28 +245,42 @@ import AVKit
         }
     }
 
-    func claimInvite(_ code: String) {
-        guard sceneActive, !busy, connection == nil, sheet == .invite else { return }
-        sheet = nil
+    func verifyInstallation() {
+        guard sceneActive, loaded, !busy else { return }
+        verificationIssue = nil
+        serviceChecked = false
         perform {
-            // A failed or interrupted claim is never automatically repeated.
-            let paired = try await self.requestClaim(Endpoint.inviteCode(code))
             do {
+                let saved = try self.readConnection()
+                let phone = try await self.bootstrap(saved)
                 try Task.checkCancellation()
-                let disk = try LibraryStore(scope: paired.scope)
-                try self.persistConnection(paired)
-                self.connection = paired
-                self.store = disk
+                guard phone.endpoint.hosted, self.connection == nil || self.connection?.scope == phone.scope
+                else { throw Failure.unsafe }
+                if self.connection == nil {
+                    let disk = try LibraryStore(scope: phone.scope)
+                    self.reviews = try disk.load()
+                    self.store = disk
+                    self.connection = phone
+                }
+                _ = try await self.currentBudget(phone)
             } catch {
-                // A claim may have committed even when the phone cannot save it.
-                // Unstructured cleanup survives cancellation of this view's operation.
-                let revoke = self.revokeClaim
-                Task { @MainActor in try? await revoke(paired) }
-                throw Failure.lostInvite
+                try Task.checkCancellation()
+                self.grants.removeAll()
+                self.serviceChecked = false
+                self.connection?.budget = nil
+                if case Failure.unsupportedDevice = error {
+                    self.verificationIssue = Failure.unsupportedDevice.localizedDescription
+                } else if case Failure.http(401) = error {
+                    self.verificationIssue = Failure.http(401).description(hosted: true)
+                } else {
+                    self.verificationIssue = "Couldn’t verify access. Check your connection and try again. Your selection stays here."
+                }
             }
-            self.serviceChecked = false
-            _ = try await self.currentBudget(paired)
         }
+    }
+
+    func requestPhotos() async {
+        access = Access.photos(await PHPhotoLibrary.requestAuthorization(for: .readWrite))
     }
 
     func refreshService() {
@@ -298,7 +314,12 @@ import AVKit
 
     private func disconnect() throws {
         try store?.clear()
-        try Keychain.clear()
+        if connection?.endpoint.hosted == true {
+            try DeviceAccess.clear()
+            verificationIssue = "Access has been removed on this iPhone."
+        } else {
+            try Keychain.clear()
+        }
         path = []
         sheet = nil
         scan = nil
@@ -349,14 +370,8 @@ import AVKit
             if let connection = self.connection, connection.endpoint.mode == .live {
                 _ = try await self.currentBudget(connection)
             }
-            try self.present(catalog, selecting: self.connection?.endpoint.hosted == true)
+            try self.present(catalog)
         }
-    }
-
-    func choose(_ ids: Set<String>) {
-        guard sheet == .selection, let offer, !busy else { return }
-        do { try present(offer.selecting(ids)) }
-        catch { notice = (error as? Failure ?? .unsafe).description(hosted: true) }
     }
 
     private func save(_ list: [Review]) throws {
@@ -425,7 +440,7 @@ import AVKit
         return false
     }
 
-    func present(_ catalog: Catalog, selecting: Bool = false) throws {
+    func present(_ catalog: Catalog) throws {
         guard !catalog.items.isEmpty else { throw Failure.empty }
         guard catalog.items.contains(where: { $0.asset.available }) else { throw Failure.unavailable }
         guard sceneActive, let connection else { throw Failure.disconnected }
@@ -437,7 +452,7 @@ import AVKit
         returningID = nil
         offerRevision = UUID()
         offer = catalog
-        sheet = selecting ? .selection : .approve
+        sheet = .approve
     }
 
     func refreshOffer() {
@@ -472,6 +487,11 @@ import AVKit
             guard case let Failure.http(code) = error, [403, 404, 429].contains(code) else { throw error }
             try save(reviews.filter { $0.id != review.id })
             path = []
+            if phone.endpoint.hosted {
+                serviceChecked = false
+                grants.removeAll()
+                throw error
+            }
             try present(review.catalog)
             offerWarning = Failure.http(code).description(hosted: phone.endpoint.hosted)
             if phone.endpoint.mode == .live { _ = try await currentBudget(phone) }
@@ -479,12 +499,14 @@ import AVKit
         }
     }
 
-    func start(audio: Bool, allowAI: Bool) {
-        guard sceneActive, sheet == .approve, let catalog = offer, let connection, !busy, !blockedByBalance, !serviceBlocked,
+    func start(audio: Bool, allowAI: Bool, selection: Catalog? = nil) {
+        let direct = selection != nil
+        guard sceneActive, let catalog = selection ?? offer, let connection, !busy, !blockedByBalance, !serviceBlocked,
+              direct ? (sheet == nil && connection.endpoint.hosted && !audio && (1...128).contains(catalog.items.count)) : sheet == .approve,
               connection.endpoint.mode == .fixture || (allowAI && connection.budget != nil) else { return }
         // Restoring permission never replays the interrupted command. In
         // particular a different crop, retry or comparison needs its own tap.
-        if let returningID {
+        if !direct, let returningID {
             guard let current = selected, current.id == returningID, let budget = connection.budget else { return }
             if current.job == nil, current.approvedAudio, !audio {
                 withdrawBeforeCreation()
@@ -501,7 +523,8 @@ import AVKit
         perform(review.id) {
             if connection.endpoint.mode == .live {
                 let terms = try await self.currentBudget(connection)
-                guard self.sheet == .approve, self.offerRevision == revision, !self.serviceBlocked else { return }
+                guard self.sheet == (direct ? nil : .approve), self.offerRevision == revision,
+                      !self.serviceBlocked else { return }
                 guard connection.budget?.sameLimits(as: terms) == true, terms.canBegin else {
                     self.offerRevision = UUID()
                     return

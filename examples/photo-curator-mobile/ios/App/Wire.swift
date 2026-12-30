@@ -1,7 +1,7 @@
 import Foundation
 
 enum Failure: Error, LocalizedError {
-    case insufficientFrames, missingBudget, clock, lostInvite
+    case insufficientFrames, missingBudget, clock, unsupportedDevice
     case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
     case http(Int)
     var ambiguousHostedResponse: Bool {
@@ -13,7 +13,7 @@ enum Failure: Error, LocalizedError {
     func description(hosted: Bool) -> String {
         if hosted {
             switch self {
-            case .http(401), .http(410): return "This invitation or connection is no longer valid. Ask the beta operator for help."
+            case .http(401), .http(410): return "Access could not be verified. Check for a TestFlight update and try again."
             case .disconnected: return "Check your internet connection. Your saved choices stay on this iPhone."
             case .http(429): return "New AI work is paused. Check the service later. Your saved choices remain available."
             case .missingBudget: return "The InnoSage service couldn’t be confirmed. Check AI Service before continuing. You can still share saved choices or cancel."
@@ -25,7 +25,7 @@ enum Failure: Error, LocalizedError {
     }
     var errorDescription: String? {
         switch self {
-        case .lostInvite: "Couldn’t safely save the accepted invite. Ask the beta operator to revoke the lost connection and issue a new invite. No automatic retry."
+        case .unsupportedDevice: "Analysis requires an iPhone with iOS 27 or later and App Attest. You can still choose photos."
         case .insufficientFrames: "The requested frames repeat or fall outside this clip. Cancel the review to stop and keep any verified picks."
         case .clock: "The code time doesn’t match this iPhone. Check Date & Time on both devices, then try again."
         case .missingBudget: "Update Photo Curator on your Mac to confirm permissions and limits. You can still share saved choices or cancel."
@@ -109,21 +109,11 @@ struct Endpoint: Codable, Equatable {
     var hosted: Bool { pin.isEmpty }
     var destination: String { hosted ? "InnoSage private beta" : "your Mac" }
 
-    static func inviteCode(_ input: String) throws -> String {
-        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let code: String
-        if value.hasPrefix("https://") {
-            guard value.hasPrefix(reviewedHostedOrigin + "/invite?"),
-                  let parts = URLComponents(string: value), parts.scheme == "https",
-                  parts.host == "photo-curator-staging.innosage.co", parts.port == 8443,
-                  parts.user == nil, parts.password == nil, parts.fragment == nil,
-                  parts.percentEncodedPath == "/invite", parts.queryItems?.count == 1,
-                  parts.queryItems?.first?.name == "code", let found = parts.queryItems?.first?.value
-            else { throw Failure.unsafe }
-            code = found
-        } else { code = value }
-        guard Wire.base64URL43(code) else { throw Failure.unsafe }
-        return code
+    static var internalBuild: Bool {
+        if Fixture.active && !Fixture.hosted { return false }
+        let configured = Bundle.main.object(forInfoDictionaryKey: "PhotoCuratorHostedOrigin") as? String ?? ""
+        let internalOnly = Bundle.main.object(forInfoDictionaryKey: "PhotoCuratorInternal") as? String
+        return internalOnly == "YES" || !configured.isEmpty
     }
 
     private static func privateAddress(_ host: String) -> Bool {
@@ -199,7 +189,6 @@ struct ServiceStatus: Codable, Equatable {
         }
     }
 }
-struct Invite: Encodable { let code: String }
 struct Credential: Encodable { let key: String }
 struct FundingSelection: Encodable { let funding: Funding }
 

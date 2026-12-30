@@ -24,20 +24,10 @@ final class ContractTests: XCTestCase {
         wait(for: [refused], timeout: 1)
     }
 
-    func testHostedInviteAndServiceContract() throws {
-        let code = String(repeating: "a", count: 43)
-        XCTAssertEqual(try Endpoint.inviteCode(code), code)
-        XCTAssertEqual(try Endpoint.inviteCode("https://photo-curator-staging.innosage.co:8443/invite?code=" + code), code)
-        for invalid in ["short", String(repeating: "a", count: 42), code + "a", "." + code.dropFirst(), "https://evil.example/invite?code=" + code,
-                        "https://photo-curator-staging.innosage.co:8443/invite?code=" + code + "&code=" + code,
-                        "https://photo-curator-staging.innosage.co:443/invite?code=" + code,
-                        "https://photo-curator-staging.innosage.co/invite?code=" + code,
-                        "https://photo-curator-staging.innosage.co:08443/invite?code=" + code,
-                        "https://photo-curator-staging.innosage.co:8444/invite?code=" + code,
-                        "https://PHOTO-CURATOR-STAGING.innosage.co:8443/invite?code=" + code,
-                        "https://photo-curator-staging.innosage.co:8443/invite?code=" + code + "#x"] {
-            XCTAssertThrowsError(try Endpoint.inviteCode(invalid))
-        }
+    func testHostedProofAndServiceContract() throws {
+        let message = DeviceAccess.hash(["register", "installation", "challenge"])
+        XCTAssertEqual(message.count, 32)
+        XCTAssertNotEqual(message, DeviceAccess.hash(["register", "installation", "other"]))
         XCTAssertThrowsError(try Endpoint(origin: "https://evil.example", pin: "", mode: .live).checkedURL())
         XCTAssertThrowsError(try Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .fixture).checkedURL())
         if Endpoint.hostedOrigin == nil {
@@ -127,26 +117,21 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(catalog.items.last?.id, "a004")
     }
 
-    @MainActor func testSyntheticHostedClaimStatusBudgetAndConsent() async throws {
+    @MainActor func testSyntheticHostedAccessStatusBudgetAndConsent() async throws {
         let token = String(repeating: "z", count: 43)
-        let code = String(repeating: "a", count: 43)
         let endpoint = Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live)
         let phone = Connection(endpoint: endpoint, token: token, scope: UUID())
         defer { try? LibraryStore(scope: phone.scope).clear() }
-        var claims = 0, saves = 0, revokes = 0, creates = 0
+        var claims = 0, creates = 0
         var enabled = false, budgetAvailable = true, malicious = false, legacy = false
         var checks = 0, budgets = 0
         let exact = Budget.hosted(.init(policy: Budget.sponsoredPolicy, available: true))
         var terms = exact
-        let app = Curator(readConnection: { nil }, requestClaim: { received in
-            XCTAssertEqual(received, code)
+        let app = Curator(readConnection: { nil }, bootstrap: { received in
+            XCTAssertNil(received)
             claims += 1
             return phone
-        }, persistConnection: { saved in
-            XCTAssertEqual(saved.scope, phone.scope)
-            XCTAssertEqual(saved.token, token)
-            saves += 1
-        }, revokeClaim: { _ in revokes += 1 }, requestService: { api in
+        }, requestService: { api in
             XCTAssertEqual(api.endpoint, endpoint)
             XCTAssertEqual(api.token, token)
             checks += 1
@@ -161,13 +146,10 @@ final class ContractTests: XCTestCase {
             creates += 1
             throw Failure.unsafe
         })
-        app.sheet = .invite
-        app.claimInvite(code)
+        app.verifyInstallation()
         await app.task?.value
         XCTAssertEqual(app.connection?.scope, phone.scope)
         XCTAssertEqual(claims, 1)
-        XCTAssertEqual(saves, 1)
-        XCTAssertEqual(revokes, 0)
         XCTAssertTrue(app.serviceChecked)
         XCTAssertTrue(app.serviceBlocked)
         let catalog = Catalog(items: [LocalItem(asset: Asset(id: "a001", kind: .photo, durationMs: 0,
@@ -253,29 +235,23 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(claims, 1)
     }
 
-    @MainActor func testLostClaimNeverRepeatedAndRevokesExactToken() async throws {
+    @MainActor func testUnavailableProofCannotStartOrChangeInstallation() async throws {
         let endpoint = Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live)
         let phone = Connection(endpoint: endpoint, token: String(repeating: "z", count: 43), scope: UUID())
         defer { try? LibraryStore(scope: phone.scope).clear() }
-        var requests = 0
-        let revoked = expectation(description: "exact lost token revoked")
-        let app = Curator(readConnection: { nil }, requestClaim: { _ in
-            requests += 1
-            return phone
-        }, persistConnection: { _ in throw Failure.storage }, revokeClaim: { received in
-            XCTAssertEqual(received.scope, phone.scope)
-            XCTAssertEqual(received.token, phone.token)
-            revoked.fulfill()
-        }, requestService: { _ in XCTFail("lost connection sent status request"); return nil })
-        app.sheet = .invite
-        app.claimInvite(String(repeating: "a", count: 43))
+        let app = Curator(readConnection: { phone }, bootstrap: { saved in
+            XCTAssertEqual(saved?.scope, phone.scope)
+            throw Failure.unsupportedDevice
+        }, requestService: { _ in XCTFail("unverified status request"); return nil },
+           createJob: { _, _ in XCTFail("unverified review"); throw Failure.unsafe })
+        app.verifyInstallation()
         await app.task?.value
-        await fulfillment(of: [revoked], timeout: 1)
-        XCTAssertNil(app.connection)
-        XCTAssertEqual(requests, 1)
-        XCTAssertEqual(app.notice, Failure.lostInvite.localizedDescription)
+        XCTAssertEqual(app.connection?.scope, phone.scope)
+        XCTAssertEqual(app.verificationIssue, Failure.unsupportedDevice.localizedDescription)
+        XCTAssertTrue(app.serviceBlocked)
+        app.start(audio: false, allowAI: true, selection: Catalog(items: [], title: "Sample"))
+        XCTAssertNil(app.task)
     }
-
 
     @MainActor func testSelfHostForegroundDiscoverAndLegacyCompatibility() async throws {
         let endpoint = Endpoint(origin: "https://10.0.0.1:8743", pin: String(repeating: "a", count: 64), mode: .live)

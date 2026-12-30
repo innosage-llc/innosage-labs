@@ -1,0 +1,4 @@
+// Supply this only for the reviewed internal build. Signing remains a separate gate.
+PHOTO_CURATOR_INTERNAL = YES
+PHOTO_CURATOR_HOSTED_ORIGIN = https:/$()/photo-curator-staging.innosage.co:8443
+CODE_SIGN_ENTITLEMENTS = Internal.entitlements

@@ -57,7 +57,7 @@ for the offline fixtures.
 
 The camera substitute, fixture path and timed interruption window are restricted to Debug Simulator automation. The interruption window gives XCTest time to pause after a real upload. Refresh reconciles pending bytes with the server before any new upload. No test uses a live model.
 
-## Using the iPhone library
+## Using the iPhone library with your own server
 
 Only use a trusted server you control. A physical phone needs a reachable private HTTPS origin on the same network. Its loopback address points back to the phone. Follow the server setup instructions for a private-network demonstration and use the terminal QR. Verify the host and provider independently before approving. Avoid scanning codes from other people or websites.
 
@@ -80,27 +80,40 @@ An offline replay is a test of the mobile workflow. Physical camera scanning, ha
 
 ## Hosted private beta configuration
 
-The ordinary build has no hosted origin and disables the InnoSage entry. For an explicitly approved private beta build, set `PHOTO_CURATOR_HOSTED_ORIGIN=https://photo-curator-staging.innosage.co:8443` in the build configuration after the service has been independently verified. No other origin is accepted. A pasted code or exact HTTPS invitation link is parsed locally and confirmed by a separate tap; no incoming URL opens a connection automatically. Universal links need separate associated-domain and website provisioning and are not enabled. This setting alone does not certify or activate a hosted backend.
+The unconfigured build retains pinned Mac pairing and self-hosted BYOK. The
+internal release configuration includes [Internal.xcconfig](Internal.xcconfig),
+which fixes one reviewed origin and the production App Attest entitlement.
+Build approval, signing and delivery remain separate. See [release checks](../RELEASE.md).
 
-The hosted build exposes one private invitation and managed service status.
-After date discovery, select individual local items before review consent.
-The phone validates the sponsored policy and availability and never asks for
-a key or a funding choice. Audio defaults off. Saved decisions, withdrawal,
-deletion and sharing remain available during a hold. The unconfigured build
-preserves pinned self-host pairing and its existing account controls.
+Open the app, choose photos, allow access to selected items or the library,
+and tap **Analyze**. Pick stills from the grid while access is checked.
+No photo request starts on launch or selection. The app uses only the still
+component of Live Photos. Tap a recommended photo to compare, keep it or swap
+it. Reopen a saved review and share the local photo from the share sheet.
+No second analysis is needed. The shared full-resolution photo may include
+metadata. Confirm the intended recipient before sharing.
+
+The [hosted contract](../contracts/HOSTED.md) requires an iOS 27 or newer iPhone
+and signed app, distribution and build evidence. If verification fails, keep
+your selection and tap **Check again** when service returns. Check for an
+approved TestFlight update on an unsupported build. There is no code or
+billing fallback. Saved picks can be viewed offline. Delete a review or
+revoke access from Privacy before removing the app. Revocation is permanent
+for this installation and does not reset project accounting.
 
 ### Offline hosted welcome configuration
 
-The harness explicitly clears `PHOTO_CURATOR_HOSTED_ORIGIN` by default, even if the caller's environment sets it. `--hosted-configured` supplies only the reviewed staging origin; the built Debug **and** Release simulator Info.plist must match exactly. The selected welcome UI test runs on an empty simulator **before** fixture media, credentials and the private loopback server are prepared. It checks whether the beta invite entry is correctly available and (when available) the exact-length code control. It never submits an invite. The five existing offline UI journeys and native fixture tests still run on both configured simulator sizes during full acceptance. `tests.json` records the boolean `hostedConfigured` and distinct `welcomeTests` count (exactly one during a UI run). For a configured native run, `hostedContractTests` must be exactly six: the named unit cases are individually read from the WeekendTests xcresult inventory, not inferred from the aggregate. A welcome-only run has zero contract tests.
+The harness explicitly clears `PHOTO_CURATOR_HOSTED_ORIGIN` by default, even if the caller's environment sets it. `--hosted-configured` supplies only the reviewed staging origin; the built Debug **and** Release simulator Info.plist must match exactly. The selected welcome UI test runs on an empty simulator **before** fixture media, credentials and the private loopback server are prepared. It checks photo selection or Mac pairing according to build configuration. The hosted journey imports two generated stills into disposable Photos, waits for the actual permission prompt and exercises unavailable access before verification succeeds. The five existing offline UI journeys and native fixture tests still run on both configured simulator sizes during full acceptance. `tests.json` records the boolean `hostedConfigured` and distinct `welcomeTests` count (exactly one during a UI run). For a configured native run, `hostedContractTests` must be exactly six: the named unit cases are individually read from the WeekendTests xcresult inventory, not inferred from the aggregate. A welcome-only run has zero contract tests.
 
-To verify the default no-host build independently without repeating the full native suite: `python ios/verify.py --device compact --welcome-only`. The acceptance script performs this check, then both hosted-configured full suites. This evidence proves configuration and onboarding affordance, not deployed DNS, real hosted pairing, or real AI billing.
+To verify the default no-host build independently without repeating the full native suite: `python ios/verify.py --device compact --welcome-only`. The acceptance script performs this check, then both hosted-configured full suites. This verifies the first screen. DNS, production device proof and billing require separate qualification.
 
 The separate Debug simulator journey runs on both configured sizes, using
 only generated media, pinned loopback TLS, fake role references and scripted
-inference. It claims a fixture code, selects two stills, consents, reconciles
+inference. It exercises the system Photos prompt, selects two similar stills
+while a simulated installation signs the challenge, consents, reconciles
 a deliberately lost upload acknowledgement, compares, replaces, checks the
 lock after relaunch, waits for visible system share actions, deletes and
-revokes. It never selects a recipient. Each hosted.json records one claim,
+revokes. It never selects a recipient. Each hosted.json records one registration (`claims`),
 one simulated inference, two uploads and elapsed XCTest times including
 UI automation. The simulator compares the sole activity item with the
 generated original a002 JPEG by name and SHA-256. Release builds contain
