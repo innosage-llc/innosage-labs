@@ -9,8 +9,9 @@ from platform_io import STATE_FILENAME, is_link, workspace_root
 DENIED = 'SCAN_ACCESS_DENIED'
 INCOMPLETE = 'SCAN_INCOMPLETE'
 EMPTY = 'NO_REVIEWABLE_MEDIA'
-OPERATIONS = ('list_directory', 'stat', 'read', 'inventory')
-SCOPES = ('root', 'subfolder', 'entry', 'unknown')
+CHANGED = 'SCAN_MEMBERSHIP_CHANGED'
+OPERATIONS = ('list_directory', 'iterate_directory', 'classify_entry', 'stat', 'read', 'preview', 'publish', 'inventory')
+SCOPES = ('root', 'subfolder', 'entry', 'workspace', 'unknown')
 
 
 def problem(operation, scope, number=None):
@@ -24,8 +25,8 @@ def problem(operation, scope, number=None):
 def clean(value):
     if not isinstance(value, dict):
         return
-    if value.get('code') == EMPTY:
-        return dict(code=EMPTY, operation='inventory', scope='root', errno=None)
+    if value.get('code') in (EMPTY, CHANGED):
+        return dict(code=value['code'], operation='inventory', scope='root', errno=None)
     if value.get('operation') in OPERATIONS and value.get('scope') in SCOPES:
         return problem(value['operation'], value['scope'], value.get('errno'))
 
@@ -77,14 +78,27 @@ def describe(issue):
     if info['code'] == EMPTY:
         return dict(info, en='The scan finished without finding reviewable media. Select a folder with supported photos or videos and choose option 1.',
                     zh='扫描完成，没有找到可筛选的素材。请选择含有支持的照片或视频的文件夹，再选 1。')
+    if info['code'] == CHANGED:
+        return dict(info,
+                    en='The folder contents changed during review. Saved decisions are retained. Choose option 1 to scan again and review new or changed files.',
+                    zh='复核期间文件夹内容发生变化。已保留之前的选择，请重新选 1 扫描并复核新增或变化的文件。')
     op = info['operation']
     if op == 'list_directory':
         en, zh = ('list the selected folder', '列出所选文件夹的内容') if info['scope'] == 'root' else (
             'list a subfolder', '列出子文件夹的内容')
+    elif op == 'iterate_directory':
+        en, zh = ('finish listing the selected folder', '完整列出所选文件夹的内容') if info['scope'] == 'root' else (
+            'finish listing a subfolder', '完整列出子文件夹的内容')
+    elif op == 'classify_entry':
+        en, zh = 'identify a file or subfolder', '识别文件或子文件夹'
     elif op == 'stat':
         en, zh = 'read file information', '读取文件信息'
     elif op == 'read':
         en, zh = 'read a file', '读取文件内容'
+    elif op == 'preview':
+        en, zh = 'prepare a preview', '生成预览'
+    elif op == 'publish':
+        en, zh = 'save the new inventory', '保存新清单'
     else:
         en, zh = 'finish reading the folder', '完整读取文件夹'
     number = info['errno']
@@ -92,6 +106,10 @@ def describe(issue):
     detail = f' ({name} {number})' if number else ''
     cause = 'Access denied' if info['code'] == DENIED else 'Scan incomplete'
     reason = '访问受限' if info['code'] == DENIED else '扫描未完成'
+    if info['scope'] == 'workspace':
+        return dict(info,
+                    en=f'{cause}{detail}. Could not {en}. Check available space and workspace access, then choose option 1 to retry.',
+                    zh=f'{reason}{detail}，无法{zh}。请检查存储空间和工作区读写状态，再选 1 重试。')
     return dict(info,
                 en=f'{cause}{detail}. Could not {en}. Use a session that can read the entire folder, or select the folder again. Then choose option 1 to retry without resetting.',
                 zh=f'{reason}{detail}，无法{zh}。请使用能读取整个文件夹的会话，或重新选择该文件夹，再选 1 重试，无需重置。')

@@ -315,6 +315,26 @@ class ReviewContinuation(unittest.TestCase):
             self.assertNotIn(private.encode(), exported + stdout_text.encode() + stderr_text.encode())
         self.assertEqual(before, (inventory.read_bytes(), self.path.read_bytes()))
 
+    def test_membership_respects_cleanup_links_and_standalone_scope(self):
+        scan = self.c.workflow.scan
+        path = self.root/'visible.mp4'
+        path.write_bytes(b'clip')
+        archived = self.root/'待清理'
+        archived.mkdir()
+        (archived/'removed.jpg').touch()
+        if sys.platform != 'win32':
+            (self.root/'alias.mp4').symlink_to(path)
+            (self.root/'archive-link').symlink_to(archived, target_is_directory=True)
+        video = dict(path=str(path), sha256=scan.fingerprint(path))
+        removed = dict(path=str(self.root/'removed.jpg'), cleared=True)
+        self.assertTrue(scan.inventory_current(self.root, [video, removed]))
+        self.assertFalse(scan.inventory_current(self.root, [video, video]))
+        (self.root/'visible.jpg').touch()
+        self.assertFalse(scan.inventory_current(self.root, [video]))
+        self.assertTrue(scan.inventory_current(self.root, [video], standalone=True))
+        (self.root/'extra.mov').touch()
+        self.assertFalse(scan.inventory_current(self.root, [video], standalone=True))
+
     def test_partial_listing_does_not_publish_or_silently_skip(self):
         import os
         scan = self.c.workflow.scan
@@ -991,6 +1011,9 @@ class ReviewContinuation(unittest.TestCase):
                 self._inner = inner
                 self.name = inner.name
                 self.path = inner.path
+
+            def is_dir(self, *, follow_symlinks=True):
+                return self._inner.is_dir(follow_symlinks=follow_symlinks)
 
             def stat(self, *, follow_symlinks=True):
                 if self.name == 'family-trip':

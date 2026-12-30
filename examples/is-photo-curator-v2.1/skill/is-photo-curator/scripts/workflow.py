@@ -58,38 +58,16 @@ def scan_workspace(progress=None, poster_progress=None, posters=True):
             build_helper('preview', 'preview.swift')
         if previous and previous['status'] == 'scanning':
             previous = None
-        output = HERE / 'scan.pending.json' if previous else STATE
         if is_link(HERE / 'grids'):
             raise RuntimeError('照片网格目录不能是链接。')
         rebuild = previous and any(scan.needs_preview(i, HERE / 'previews') for i in previous['items'])
-        stage_dir = None
-        preview_stage = None
+        state = scan.scan([workspace_root(HERE)], STATE, HERE / 'previews', previous=previous, progress=progress)
         if previous:
-            stage_dir = Path(tempfile.mkdtemp(prefix='.previews.pending-', dir=HERE))
-            preview_stage = dict(dir=stage_dir, writes=set(), unlinks=set())
-        try:
-            state = scan.scan([workspace_root(HERE)], output, HERE / 'previews',
-                              previous=previous, progress=progress, preview_stage=preview_stage)
-            if previous:
-                # Keep saved choices through a temporarily empty mount. The caller
-                # will check the complete folder again on the next explicit retry.
-                def has_media(items):
-                    return any(Path(i['path']).suffix.lower() in scan.IMAGES | scan.VIDEOS
-                               for i in items if not i.get('cleared'))
-                if has_media(previous['items']) and not has_media(state['items']):
-                    raise scan_issue.Failure(dict(code=scan_issue.EMPTY))
-                before = {(item['id'], item.get('sha256'), item.get('kind')) for item in previous['items']}
-                after = {(item['id'], item.get('sha256'), item.get('kind')) for item in state['items']}
-                scan.commit_preview_stage(HERE / 'previews', preview_stage)
-                if rebuild or before != after:
-                    (HERE / 'grids' / 'index.json').unlink(missing_ok=True)
-                replace_file(output, STATE)
-                print('已更新素材清单，沿用未变化照片的已保存选择。')
-        finally:
-            if stage_dir is not None:
-                shutil.rmtree(stage_dir, ignore_errors=True)
-            if previous:
-                output.unlink(missing_ok=True)
+            before = {(item['id'], item.get('sha256'), item.get('kind')) for item in previous['items']}
+            after = {(item['id'], item.get('sha256'), item.get('kind')) for item in state['items']}
+            if rebuild or before != after:
+                (HERE / 'grids' / 'index.json').unlink(missing_ok=True)
+            print('已更新素材清单，沿用未变化照片的已保存选择。')
         live_covers.repair(state, STATE)
         if posters and any(item['kind'] in ('video', 'video_unverified', 'live_attachment') for item in state['items']):
             import video_previews

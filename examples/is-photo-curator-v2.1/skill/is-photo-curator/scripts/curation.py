@@ -214,7 +214,7 @@ def record_scan_failure(s, issue):
 def plan(s, data, view):
     scope = s['scope']
     media, extras = events.catalog(data) if data else ({}, {})
-    photos = [p for p in data.get('items', []) if p['kind']=='photo'] if scope!='videos' else []
+    photos = [p for p in data.get('items', []) if p['kind'] == 'photo' and not p.get('cleared')] if scope != 'videos' else []
     clips = vr.mixed_sources(data) if data else view['items']
     screens = set(extras.get('screen', []))
     targets = {i['id'] for i in clips if i['id'] not in screens}
@@ -250,18 +250,13 @@ def inspect(s, final=False):
             raise scan_issue.Failure(legacy_issue)
     if data and (data['status'] not in vr.EDITABLE or data.get('errors') or data.get('current_round')):
         raise ValueError('请先处理未完成的整理或扫描错误。')
-    _recover_check_page(s, data)
-    if final and data:
-        files, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
-        if errors:
-            raise scan_issue.Failure(errors[0])
-        if s.get('fresh_build'):
-            if ({str(p) for _, p in files} != {i['path'] for i in data['items']}
-                    or not all(vr.source_current(i) for i in data['items'])):
-                raise ValueError('素材清单已改变，请用选项 1 核对本轮进度。')
     view = vr.read()
     if not data and (view.get('status')!='review' or view.get('round')):
         raise ValueError('无法读取本轮选片记录。')
+    if final and not workflow.scan.inventory_current(
+            workspace_root(HERE), (data or view)['items'], standalone=not data):
+        raise scan_issue.Failure(dict(code=scan_issue.CHANGED))
+    _recover_check_page(s, data)
     photos, clips, targets, pairs, media = plan(s, data, view)
     rows = s['rows']
     if (pending_photos(photos) or (photos and not data.get('analysis_complete'))) and not workflow.grid_current(data):
@@ -640,6 +635,10 @@ def prepare(s, reveal=None):
             meter('poster',n,total,failed)
         workflow.scan_workspace(progress=lambda x:meter('scan',x['done'],x['total']),
                                 poster_progress=posters, posters=event_mode(s))
+        # A newly published inventory may have renumbered cells. Do not
+        # acknowledge or reuse a superseded batch number.
+        for key in ('claim', 'begun', 'sheet', 'claimed_at'):
+            s.pop(key, None)
         checkpoint(s)
         data = journal.load(vr.PHOTO_STATE)
         if data.get('errors') or data['status'] not in vr.EDITABLE:
@@ -939,12 +938,6 @@ def resume_review(s, no_open):
         raise ValueError('另一个工作台仍在复核，请先完成或暂停该任务。')
     if prior.get('resume_preparation') or prior.get('status') == 'preparing' or (not same and not data.get('analysis_complete')):
         return False
-    paths, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
-    if errors:
-        raise scan_issue.Failure(errors[0])
-    if ({str(p) for _,p in paths} != {item['path'] for item in data['items']}
-            or not all(vr.source_current(item) for item in data['items'])):
-        return False
     # Re-run fast inventory refresh if older scan records still have upgradeable playable clips
     if any(i.get('kind') == 'video_unverified' and not i.get('cleared')
            and i.get('video_metadata', {}).get('has_video_stream') for i in data.get('items', [])):
@@ -953,7 +946,7 @@ def resume_review(s, no_open):
     if issue:
         candidate.pop('scan_issue', None)
         candidate.pop('scan_after_ready', None)
-        step(candidate, 'scan', len(paths), len(paths), 'ready')
+        step(candidate, 'scan', len(data['items']), len(data['items']), 'ready')
     if not candidate.get('wait_corrected'):
         diagnostics.recover_wait(candidate,diagnostics.history(HERE,candidate))
     if candidate.get('status')=='ready':
@@ -962,7 +955,12 @@ def resume_review(s, no_open):
         candidate.pop('begun',None)
     if s.get('skill_revision'):
         candidate['skill_revision'] = s['skill_revision']
-    pending = inspect(candidate, final=True)
+    try:
+        pending = inspect(candidate, final=True)
+    except scan_issue.Failure as exc:
+        if exc.issue['code'] == scan_issue.CHANGED:
+            return False  # Menu 1 can rebuild a readable, changed inventory.
+        raise
     if candidate['status']=='blocked' or (pending and not same):
         return False
     if ('photos' in pending or 'finish' in pending) and (
@@ -1189,7 +1187,10 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                 return 0
             if command != 'curate':
                 issue = scan_issue.current(HERE, prior)
-                if issue:
+                replay = (command == 'curation-submit' and batch and prior.get('status') == 'blocked'
+                          and scan_issue.clean(prior.get('scan_issue'))
+                          and batch == (prior.get('last_receipt') or {}).get('number'))
+                if issue and not replay:
                     if command == 'refresh':
                         return 0
                     raise scan_issue.Failure(issue)
@@ -1401,6 +1402,12 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                     # A second listing during staged preparation can still fail
                     # after a successful membership check. Keep the old claim.
                     before_scan = load()
+                    # Keep the outstanding sheet durable through an interrupted
+                    # rescan. Preparing workers never accept submissions.
+                    if before_scan.get('run') == s['run'] and before_scan.get('claim'):
+                        for key in ('claim', 'begun', 'sheet', 'claimed_at'):
+                            if key in before_scan:
+                                s[key] = before_scan[key]
                 except scan_issue.Failure as exc:
                     saved = record_scan_failure(load() or s, exc.issue)
                     announce_workbench(saved)
@@ -1488,6 +1495,11 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
         if before_scan and s['rows']['scan']['status'] == 'running':
             s = before_scan
         record_scan_failure(s, exc.issue)
+        if accepted:
+            # The submitted decision is durable even when verification fails.
+            report = control.instruction(s)
+            print(json.dumps(dict(report, status=s['status'], accepted_batch=accepted), ensure_ascii=False))
+            return 0
         raise
     except (Exception,KeyboardInterrupt):
         s.pop('clip', None)

@@ -18,6 +18,8 @@ If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>"
 - `SCAN_ACCESS_DENIED` means the reported operation returned EPERM or EACCES. `SCAN_INCOMPLETE` means membership could not be checked. Neither identifies which account, host setting or filesystem policy is responsible. A working local service or writable progress file cannot confirm directory listing. Older reports may lack the exact operation.
 - Preserve the existing workspace. Show the localized `scan_issue` explanation. Do not report counts, continue a partial batch, reset a review or change grants. For support, export only the diagnostics ZIP. Keep session links, paths and original records private.
 - Ask the user to select the intended folder explicitly or use an already authorized local session that can list the full tree. Once it is readable, choose **1** again on that same folder. Respect the review owner, fresh-review and version checks below. Confirm a complete scan and finish the normal review through its matching verification.
+- Final verification checks the current folder against the reviewed inventory. `SCAN_MEMBERSHIP_CHANGED` means a file was added, removed or replaced. If a blocked response includes `accepted_batch`, the batch was saved. Resume with **1** on the same folder once readable. Review the returned work and wait for a matching verification. Do not repeat the accepted judgment.
+- 最后核对时如遇 `SCAN_MEMBERSHIP_CHANGED`，说明文件已增删或替换。返回 `accepted_batch` 表示此批已保存。确认文件夹可完整读取后，在原文件夹重新选 **1**，接续待复核的项目，无需重交已保存的批次。
 - `NO_REVIEWABLE_MEDIA` follows a complete scan. Choose a folder with supported media.
 - 扫描受阻时，请保留工作台和已保存的选择。确认当前会话可以列出所选文件夹及其子文件夹后，在同一文件夹重新选 **1**。无需重置权限或从头分析。
 

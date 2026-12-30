@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import stat as file_mode
 import subprocess
@@ -553,58 +554,93 @@ def display_time(item, path, mtime=None):
     item['time_source'] = '文件修改时间（备用，可能不是拍摄时间）'
 
 
-def inventory_paths(roots):
-    """Use identical exclusions for discovery and a saved review's membership check."""
+def inventory_paths(roots, *, standalone=False):
+    """Fail closed even on iteration and classification errors suppressed by os.walk."""
     paths = []
-    errors = []
     for root in roots:
         root = Path(root)
-        stack = [root]
-        while stack:
-            parent = stack.pop()
-            target = extended_path(str(parent)) if WINDOWS else parent
+        pending = [root]
+        while pending:
+            parent = pending.pop()
+            operation, scope = 'list_directory', 'root' if parent == root else 'subfolder'
             try:
-                with os.scandir(target) as it:
-                    entries = list(it)
-            except OSError as exc:
-                scope = 'root' if parent == root else 'subfolder'
-                errors.append(scan_issue.problem('list_directory', scope, exc.errno))
-                continue
-            entries.sort(key=lambda e: e.name)
-            subdirs = []
-            for entry in entries:
-                name = entry.name
-                if name.startswith('.'):
-                    continue
-                p = parent / name
-                try:
-                    st = entry.stat(follow_symlinks=False)
-                except OSError as exc:
-                    errors.append(scan_issue.problem('stat', 'entry', exc.errno))
-                    continue
-                mode = st.st_mode
-                if file_mode.S_ISLNK(mode):
-                    continue
-                if WINDOWS and hasattr(entry, 'is_junction'):
-                    try:
-                        if entry.is_junction():
+                with os.scandir(extended_path(str(parent)) if WINDOWS else parent) as listing:
+                    operation = 'iterate_directory'
+                    entries = sorted(listing, key=lambda entry: entry.name)
+                children = []
+                for entry in entries:
+                    path = parent / entry.name
+                    if standalone:
+                        # The dedicated video desk considers only top-level video files.
+                        if path.suffix.lower() not in VIDEOS:
                             continue
-                    except OSError as exc:
-                        errors.append(scan_issue.problem('stat', 'entry', exc.errno))
+                    elif entry.name.startswith('.'):
                         continue
-                if file_mode.S_ISDIR(mode):
-                    if name in ARCHIVE_FOLDERS:
+                    operation, scope = 'stat', 'entry'
+                    mode = entry.stat(follow_symlinks=False).st_mode
+                    if file_mode.S_ISLNK(mode) or (WINDOWS and is_link(path)):
                         continue
-                    subdirs.append(p)
-                elif file_mode.S_ISREG(mode):
-                    if parent == root and name in LAUNCHERS:
-                        continue
-                    if is_exported_excerpt(root, p):
-                        continue
-                    paths.append((root, p))
-            for sub in reversed(subdirs):
-                stack.append(sub)
-    return paths, errors
+                    # A cached directory type must agree with the entry stat.
+                    # os.walk silently treats is_dir failures as ordinary files.
+                    operation = 'classify_entry'
+                    directory = entry.is_dir(follow_symlinks=False)
+                    if directory != file_mode.S_ISDIR(mode):
+                        return [], [scan_issue.problem(operation, scope)]
+                    if directory:
+                        if not standalone and entry.name not in ARCHIVE_FOLDERS:
+                            children.append(path)
+                    elif file_mode.S_ISREG(mode):
+                        if not standalone and ((parent == root and entry.name in LAUNCHERS)
+                                               or is_exported_excerpt(root, path)):
+                            continue
+                        paths.append((root, path))
+                pending.extend(reversed(children))
+            except OSError as exc:
+                return [], [scan_issue.problem(operation, scope, exc.errno)]
+    return paths, []
+
+
+def source_digest(path):
+    try:
+        return fingerprint(path)
+    except OSError as exc:
+        raise scan_issue.Failure(scan_issue.problem('read', 'entry', exc.errno)) from None
+
+
+def source_matches(item, path, info):
+    """A same-size replacement can retain the old modification time."""
+    if item.get('size', info.st_size) != info.st_size:
+        return False
+    same_time = item.get('mtime_ns') == info.st_mtime_ns
+    if item.get('sha256'):
+        # POSIX change time catches in-place writes with a restored mtime.
+        # Windows ctime is creation time. Verify bytes there and for older scans.
+        if not WINDOWS and same_time and item.get('ctime_ns') == info.st_ctime_ns:
+            return True
+        return source_digest(path) == item['sha256']
+    return same_time or ('mtime_ns' not in item and item.get('kind') == 'other')
+
+
+def inventory_current(root, items, *, standalone=False):
+    paths, errors = inventory_paths([root], standalone=standalone)
+    if errors:
+        raise scan_issue.Failure(errors[0])
+    # Cleanup history retains rows for moved media outside the active tree.
+    active = [item for item in items if not item.get('cleared')]
+    saved = {item['path']: item for item in active}
+    if len(paths) != len(active) or len(saved) != len(active):
+        return False
+    for _, path in paths:
+        item = saved.get(str(path))
+        if not item:
+            return False
+        try:
+            info = path.stat()
+        except OSError as exc:
+            raise scan_issue.Failure(scan_issue.problem('stat', 'entry', exc.errno)) from None
+        if item.get('mtime_ns', info.st_mtime_ns) != info.st_mtime_ns or not source_matches(item, path, info):
+            return False
+    return True
 
 
 PREVIEW_FAILURE = '图像预览生成失败。请尝试打开原图，无法查看时保留原位。'
@@ -632,7 +668,7 @@ def prepare_image(item, path, previews, stat, *, preview_stage=None):
     out = previews / name
     write_out = (preview_stage['dir'] / name) if preview_stage is not None else out
     try:
-        digest = fingerprint(path)
+        digest = source_digest(path)
         if item.get('sha256') and digest != item['sha256']:
             raise RuntimeError('原始照片已变化，请重新扫描。')
         item['sha256'] = digest
@@ -652,7 +688,6 @@ def prepare_image(item, path, previews, stat, *, preview_stage=None):
             item['review_preview_sha256'] = fingerprint(staged)
         if preview_stage is not None:
             preview_stage['writes'].add(name)
-            preview_stage['unlinks'].discard(name)
         item.update(metadata)
         display_time(item, path, stat.st_mtime)
         item['preview'] = str(out)
@@ -661,44 +696,34 @@ def prepare_image(item, path, previews, stat, *, preview_stage=None):
             item['reason'] = ('按文件名中的截图标记识别' if item['kind'] == 'screenshot'
                               else '尚未由 AI 查看画面')
     except OSError as error:
-        if error.errno in (errno.EPERM, errno.EACCES):
-            raise scan_issue.Failure(scan_issue.problem('read', 'entry', error.errno)) from None
-        if preview_stage is not None:
-            write_out.unlink(missing_ok=True)
-            preview_stage['writes'].discard(name)
-            preview_stage['unlinks'].add(name)
-        else:
-            out.unlink(missing_ok=True)
-        item.pop('preview', None)
-        item['error'] = str(error)
-        if item.get('recommendation') is None and not item.get('analysis_unavailable'):
-            item['reason'] = PREVIEW_FAILURE
+        raise scan_issue.Failure(scan_issue.problem('preview', 'workspace', error.errno)) from None
     except (subprocess.SubprocessError, ValueError) as error:
         if preview_stage is not None:
-            write_out.unlink(missing_ok=True)
             preview_stage['writes'].discard(name)
-            preview_stage['unlinks'].add(name)
-        else:
-            out.unlink(missing_ok=True)
         item.pop('preview', None)
         item['error'] = str(error)
         if item.get('recommendation') is None and not item.get('analysis_unavailable'):
             item['reason'] = PREVIEW_FAILURE
 
 
-def commit_preview_stage(previews, preview_stage):
-    if preview_stage is None:
-        return
-    previews = Path(previews)
-    previews.mkdir(parents=True, exist_ok=True)
-    stage_dir = preview_stage['dir']
-    for name in sorted(preview_stage['writes']):
-        replace_file(stage_dir / name, previews / name)
-    for name in sorted(preview_stage['unlinks'] - preview_stage['writes']):
-        (previews / name).unlink(missing_ok=True)
+def publish_rescan(previous, state, previews, stage, output):
+    def has_media(items):
+        return any(Path(i['path']).suffix.lower() in IMAGES | VIDEOS
+                   for i in items if not i.get('cleared'))
+
+    if has_media(previous['items']) and not has_media(state['items']):
+        raise scan_issue.Failure(dict(code=scan_issue.EMPTY))
+    # A crash here can leave an unreferenced version. All files referenced
+    # by the previous inventory remain valid until the atomic inventory swap.
+    for name in sorted(stage['writes']):
+        target = previews / name
+        if is_link(target) or (target.exists() and target.stat().st_size):
+            raise ValueError('照片预览位置异常。')
+        replace_file(stage['dir'] / name, target)
+    replace_file(stage['dir'] / 'scan.pending.json', output)
 
 
-def scan(roots, output, previews, progress=None, previous=None, *, preview_stage=None):
+def scan(roots, output, previews, progress=None, previous=None):
     roots = [Path(x).resolve(strict=True) for x in roots]
     for i, root in enumerate(roots):
         if not root.is_dir() or any(root == x or root in x.parents or x in root.parents for x in roots[:i]):
@@ -713,10 +738,12 @@ def scan(roots, output, previews, progress=None, previous=None, *, preview_stage
         missing = [name for name in ('ffprobe', 'ffmpeg') if not shutil.which(name)]
         if missing:
             raise RuntimeError('目录中有视频，核对配对需要本机工具：' + ', '.join(missing))
-    own_stage = None
-    if previous is not None and preview_stage is None:
-        own_stage = Path(tempfile.mkdtemp(prefix='.previews.pending-', dir=previews.parent))
-        preview_stage = dict(dir=own_stage, writes=set(), unlinks=set())
+    preview_stage = None
+    destination = output
+    if previous:
+        folder = Path(tempfile.mkdtemp(prefix='.previews.pending-', dir=previews.parent))
+        preview_stage = dict(dir=folder, writes=set())
+        output = folder / 'scan.pending.json'
     try:
         state = {'version': 2, 'roots': list(map(str, roots)), 'status': 'scanning', 'total': len(paths), 'done': 0, 'items': [], 'groups': [], 'errors': errors, 'analysis_complete': False}
         if previous and 'feedback_threads' in previous:
@@ -731,34 +758,31 @@ def scan(roots, output, previews, progress=None, previous=None, *, preview_stage
             except OSError as error:
                 raise scan_issue.Failure(scan_issue.problem('stat', 'entry', error.errno)) from None
             old = previous_items.get(str(p))
-            if old and old['size'] == stat.st_size:
-                same = stat.st_mtime_ns == old.get('mtime_ns')
-                if not same and old.get('sha256'):
-                    try:
-                        same = fingerprint(p) == old['sha256']
-                    except OSError as error:
-                        if error.errno in (errno.EPERM, errno.EACCES):
-                            raise scan_issue.Failure(scan_issue.problem('read', 'entry', error.errno)) from None
-                if 'mtime_ns' not in old and old['kind'] == 'other':
-                    same = True
-                if same:
-                    item = dict(old, mtime_ns=stat.st_mtime_ns)
-                    item.pop('cleared', None)
-                    if needs_preview(item, previews):
-                        prepare_image(item, p, previews, stat, preview_stage=preview_stage)
-                        if item.get('preview') and item['kind'] == 'photo':
-                            recovered.add(item['id'])
-                    if item.get('video_metadata') and 'gps' not in item:
-                        coords = video_gps(item.get('video_metadata'))
-                        if coords:
-                            item['gps'] = coords
-                    unchanged.add(item['id'])
-                    state['items'].append(item)
-                    state['done'] += 1
-                    if progress:
-                        progress(state)
-                    continue
-            item = {'id': hashlib.sha256(os.fsencode(str(p))).hexdigest()[:20], 'path': str(p), 'root': str(root), 'size': stat.st_size, 'mtime_ns': stat.st_mtime_ns, 'kind': 'other', 'recommendation': None, 'selection': True, 'reason': '尚未由 AI 查看画面'}
+            if old and source_matches(old, p, stat):
+                item = dict(old, mtime_ns=stat.st_mtime_ns, ctime_ns=stat.st_ctime_ns)
+                item.pop('cleared', None)
+                if needs_preview(item, previews):
+                    prepare_image(item, p, previews, stat, preview_stage=preview_stage)
+                    if item.get('preview') and item['kind'] == 'photo':
+                        recovered.add(item['id'])
+                if item.get('video_metadata') and 'gps' not in item:
+                    coords = video_gps(item.get('video_metadata'))
+                    if coords:
+                        item['gps'] = coords
+                unchanged.add(item['id'])
+                state['items'].append(item)
+                state['done'] += 1
+                if progress:
+                    progress(state)
+                continue
+            # Preview, poster and review keys share this ID. Never reuse an old
+            # key for replacement bytes, even if the previous file was removed.
+            uid = hashlib.sha256(os.fsencode(str(p))).hexdigest()[:20]
+            if old or (previews / (uid + '.jpg')).exists():
+                uid = secrets.token_hex(10)
+            item = dict(id=uid, path=str(p), root=str(root), size=stat.st_size,
+                        mtime_ns=stat.st_mtime_ns, ctime_ns=stat.st_ctime_ns, kind='other',
+                        recommendation=None, selection=True, reason='尚未由 AI 查看画面')
             ext = p.suffix.lower()
             if ext in IMAGES:
                 item['kind'] = 'screenshot' if re.search(r'(screenshot|screen.?shot|截屏|截图)', p.name, re.I) else 'photo'
@@ -767,15 +791,8 @@ def scan(roots, output, previews, progress=None, previous=None, *, preview_stage
                 prepare_image(item, p, previews, stat, preview_stage=preview_stage)
             elif ext in VIDEOS:
                 item['kind'] = 'video_unverified'
-                preview_name = item['id'] + '.jpg'
-                if preview_stage is not None:
-                    (preview_stage['dir'] / preview_name).unlink(missing_ok=True)
-                    preview_stage['writes'].discard(preview_name)
-                    preview_stage['unlinks'].add(preview_name)
-                else:
-                    (previews / preview_name).unlink(missing_ok=True)
                 try:
-                    item['sha256'] = fingerprint(p)
+                    item['sha256'] = source_digest(p)
                     meta = video_metadata(p)
                     item['video_metadata'] = meta
                     coords = video_gps(meta)
@@ -790,12 +807,7 @@ def scan(roots, output, previews, progress=None, previous=None, *, preview_stage
             elif ext in SIDECARS:
                 item['kind'] = 'sidecar'
                 item['reason'] = 'iOS 照片编辑附属文件（.AAE）'
-                try:
-                    item['sha256'] = fingerprint(p)
-                except OSError as e:
-                    if e.errno in (errno.EPERM, errno.EACCES):
-                        raise scan_issue.Failure(scan_issue.problem('read', 'entry', e.errno)) from None
-                    item['error'] = str(e)
+                item['sha256'] = source_digest(p)
             if 'display_time' not in item:
                 display_time(item, p, stat.st_mtime)
             if old and item.get('sha256') and item['sha256'] != old.get('sha256'):
@@ -853,13 +865,16 @@ def scan(roots, output, previews, progress=None, previous=None, *, preview_stage
                 state['bursts'] = list(usable_bursts(state, previous.get('bursts', [])))
             else:
                 state['groups'] = candidate_groups
-        if own_stage is not None:
-            commit_preview_stage(previews, preview_stage)
         save(output, state)
+        if preview_stage is not None:
+            try:
+                publish_rescan(previous, state, previews, preview_stage, destination)
+            except OSError as exc:
+                raise scan_issue.Failure(scan_issue.problem('publish', 'workspace', exc.errno)) from None
         return state
     finally:
-        if own_stage is not None:
-            shutil.rmtree(own_stage, ignore_errors=True)
+        if preview_stage is not None:
+            shutil.rmtree(preview_stage['dir'], ignore_errors=True)
 
 
 if __name__ == '__main__':

@@ -29,7 +29,7 @@ METRICS = ('elapsed_ms','duration_ms','clip','done','total','pending','failed','
 HOST = ('input_tokens','context_tokens','context_limit','cached_tokens','compactions','inference_ms','transport_ms','render_ms','decision_ms')
 SOURCE = ('source_ms','width','height','size_bytes','sampled_frames','sheets','evidence_bytes','evidence_frames')
 METRICS += HOST + SOURCE + ('round','exit_code','errno')
-FIELDS.update(scan_code=(scan_issue.DENIED, scan_issue.INCOMPLETE, scan_issue.EMPTY),
+FIELDS.update(scan_code=(scan_issue.DENIED, scan_issue.INCOMPLETE, scan_issue.EMPTY, scan_issue.CHANGED),
               operation=scan_issue.OPERATIONS, scope=scan_issue.SCOPES)
 FIELDS.update(codec=('h264','hevc','vp9','av1','mpeg4','prores','mjpeg'),
               effort=('minimal','low','medium','high','xhigh'),
