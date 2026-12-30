@@ -44,7 +44,9 @@ useful for development, but cannot pass the TestFlight gate.
   reviewed main revision/container digest, tester gateway instance,
   workerBindingSHA256, exact slot-to-approved-account mapping and all verified
   isolation, TLS, proxy privacy, Linux confinement, Standard provider pricing,
-  recovery/budget, and separation assertions. See HOSTED_TRIAL.md; deploying,
+  recovery, and separation assertions. Require managedPolicy
+  `openai-luna-medium-sponsored-1`, aggregateMeteringVerified true and exact
+  networkControl.profile values `testers` and `synthetic-v2` respectively. See HOSTED_TRIAL.md; deploying,
   issuing invites and running the one paid synthetic review still require
   their actual separate owner decisions.
 - Pass the original exact tester gateway `backend.hosted inventory` bytes,

@@ -2,6 +2,7 @@
 """Build and exercise Photo Curator on owned, empty iPhone simulators only."""
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -300,6 +301,67 @@ def screenshots(bundle, scratch, evidence, screens=SCREENS):
         raise GateError("Incomplete walkthrough screenshots")
 
 
+def hosted_source():
+    revision, tree = run("git", "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    return dict(revision=revision, tree=tree, dirty=bool(run("git", "status", "--porcelain")))
+
+
+def check_hosted_share(shared, original):
+    # UIKit chooses the standard JPEG suffix. The name, count, media type
+    # and bytes still have to identify the single replacement exactly.
+    if (not original.startswith(b"\xff\xd8\xff") or not isinstance(shared, list) or len(shared) != 1
+            or not isinstance(shared[0], dict) or set(shared[0]) != {"file", "sha256"}
+            or shared[0]["file"] not in ("a002.jpg", "a002.jpeg")):
+        raise GateError("Share must contain only the corrected second fixture JPEG")
+    if shared[0]["sha256"] != hashlib.sha256(original).hexdigest():
+        raise GateError("Share must preserve the exact original fixture bytes")
+
+
+def hosted_journey(scratch, evidence, fixture, suite, source, accessibility):
+    sys.path.insert(0, str(ROOT))
+    from fixtures.hosted import hosted
+
+    folder = scratch / "hosted"
+    folder.mkdir(mode=0o700)
+    # Read the expected original from the generator's output, outside the
+    # simulator sandbox, before the app opens its own copy.
+    original = (scratch.parent / "media" / "IMG_0002.jpg").read_bytes()
+    with hosted(folder, interrupt=True) as (endpoint, counts, registry, workers):
+        (fixture() / "hosted.json").write_text(json.dumps(endpoint))
+        bundle, passed = suite("HostedReview", "-only-testing:WeekendJourney/JourneyTests/testHostedSelectionToShare")
+        if passed != 1 or counts != dict(claims=1, creates=1, uploads=2, interrupted=1, simulatedCalls=1,
+                                         deletes=1, revokes=1, replacements=1):
+            raise GateError("Hosted review must reconcile without a duplicate charge")
+        ledger = workers["a"].ledger
+        with ledger.lock:
+            if any(ledger.db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                   for table in ("media", "jobs", "devices")):
+                raise GateError("Hosted review was not erased")
+        if registry.budget()["reservedOrSpentMicros"] != 10000:
+            raise GateError("Missing simulated project settlement")
+        receipt_path = fixture() / "hosted-share.json"
+        shared = json.loads(receipt_path.read_bytes())
+        check_hosted_share(shared, original)
+        receipt_path.unlink()
+        (fixture() / "hosted.json").unlink()
+    screenshots(bundle, folder, evidence, ("28-invite", "29-selection", "30-permission", "31-interruption",
+                                           "32-result", "33-compare", "34-reopened", "35-share"))
+    attachments = folder / "attachments"
+    times, = [json.loads((attachments / item["exportedFileName"]).read_bytes())
+              for test in json.loads((attachments / "manifest.json").read_bytes())
+              for item in test["attachments"] if "HostedTiming" in item["suggestedHumanReadableName"]]
+    if (set(times) != {"launchToReadyMs", "launchToResultMs", "approvalToResultMs", "recoveryMs"}
+            or not all(type(t) is int and t > 0 for t in times.values())):
+        raise GateError("Missing hosted timings")
+    if source != hosted_source():
+        raise GateError("Hosted source changed during verification")
+    receipt = dict(counts, **times, **source, maximumText=accessibility, provider="simulated", transport="pinned loopback TLS",
+                   selection=2, personalKeys=0, share="visible system actions, no destination",
+                   sharedFixtures=shared, serverData="erased")
+    (evidence / "hosted.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    return passed
+
+
 def tests(args, size, scratch, evidence, dd):
     scratch.mkdir()
     if not args.demo:
@@ -370,6 +432,15 @@ def tests(args, size, scratch, evidence, dd):
 
         run(*SIM, "privacy", udid, "grant", "photos", BUNDLE)
 
+        hosted_count = 0
+        if args.hosted_configured and not args.unit_only:
+            if args.hosted_accessibility:
+                run(*SIM, "ui", udid, "content_size", "accessibility-extra-extra-extra-large")
+                run(*SIM, "ui", udid, "appearance", "dark")
+                run(*SIM, "ui", udid, "increase_contrast", "enabled")
+            hosted_count = hosted_journey(scratch, evidence, fixture, suite, args.source, args.hosted_accessibility)
+            if args.hosted_journey_only:
+                return
         native = scratch / "native"
         native.mkdir()
         focus = scratch / "focus"
@@ -430,6 +501,7 @@ def tests(args, size, scratch, evidence, dd):
                 stage_code(qr, fixture())
                 bundle, weekend = suite("WeekendJourney", "-only-testing:WeekendJourney/JourneyTests/testWeekend")
                 counts["journeyTests"] = accessible + declined + recovered + pairing + weekend
+                counts["hostedJourneyTests"] = hosted_count
                 screenshots(bundle, scratch, evidence)
                 receipt = json.loads((fixture() / "receipt.json").read_bytes())
                 if (receipt["destination"] != "127.0.0.1" or receipt["originals"] or receipt["pinFailures"]
@@ -449,11 +521,17 @@ def main():
     parser.add_argument("--case", choices=("small", "scale"), default="small")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--unit-only", action="store_true", help="Run native XCTest including the private fixture server")
+    mode.add_argument("--hosted-journey-only", action="store_true", help="Run only the offline invite-to-share walkthrough")
     mode.add_argument("--welcome-only", action="store_true", help="Build both app configurations and run only the offline welcome UI test")
     mode.add_argument("--demo", action="store_true", help="Interact with the synthetic fixture in Simulator")
+    parser.add_argument("--hosted-accessibility", action="store_true", help="Exercise the hosted journey with maximum text and increased contrast in dark mode")
     parser.add_argument("--hosted-configured", action="store_true", help="Build with the fixed staging origin for offline UI verification only")
     parser.add_argument("--qr-file", type=Path, help="One fresh private loopback pairing, for one simulator")
     args = parser.parse_args()
+    if args.hosted_accessibility and not args.hosted_journey_only:
+        parser.error("--hosted-accessibility requires --hosted-journey-only")
+    if args.hosted_journey_only and (not args.hosted_configured or args.qr_file):
+        parser.error("Hosted journey requires --hosted-configured and its internal fixture")
     if args.demo and args.device == "both":
         args.device = "large"
     if args.demo and not sys.stdin.isatty():
@@ -471,6 +549,8 @@ def main():
     if scratch_root and any(p.resolve().is_relative_to(Path(scratch_root).resolve())
                             for p in (args.evidence_dir, args.private_results)):
         raise GateError("Choose durable evidence storage outside build scratch")
+    if args.hosted_configured and not (args.demo or args.unit_only or args.welcome_only):
+        args.source = hosted_source()
     with tempfile.TemporaryDirectory(dir=scratch_root) as directory:
         scratch = Path(directory)
         dd = Path(os.environ.get("BUILD_SCRATCH_XCODE", scratch / "DerivedData"))

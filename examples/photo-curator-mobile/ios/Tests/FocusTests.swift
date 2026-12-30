@@ -160,7 +160,7 @@ final class FocusTests: XCTestCase {
         stale.start(audio: false, allowAI: true)
         await stale.task?.value
         XCTAssertEqual(stale.sheet, .approve)
-        XCTAssertEqual(stale.connection?.budget?.jobCents, 100)
+        XCTAssertEqual(stale.connection?.budget?.local?.jobCents, 100)
         XCTAssertNil(stale.selected)
         XCTAssertTrue(try disk.load().isEmpty)
         let uncreated = try Review(catalog: XCTUnwrap(stale.offer), audio: false)

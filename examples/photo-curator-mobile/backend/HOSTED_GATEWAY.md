@@ -8,16 +8,17 @@ authorization. Do not run its production entry point until those gates pass.
 ## Deployment boundary
 
 - A separately approved TLS reverse proxy serves exactly one HTTPS hostname.
-  Preserve that exact Host when forwarding to the gateway on a fixed
-  127.0.0.1 port. The proxy and gateway must share a trusted local network
-  namespace, not public/container-wide listener access. No request or response
+  Preserve the exact Host including :8443 through the authenticated private
+  Mac Studio forward and the selected loopback connector. See the split-host
+  path and exclusivity gates in HOSTED_DEPLOYMENT.md. No request or response
   body, Authorization, invitation, network metadata or user media may be
   logged, cached, sent to telemetry, buffered persistently, or redirected.
   Bound request size at 5 MiB (512 bytes for invite/funding, 4 KiB for keys);
   terminate unsupported/chunked requests safely. TLS must use ordinary trusted
   certificate verification on the iPhone. No browser origins/CORS.
 - Gateway is stateless with respect to media, jobs, and provider keys. It holds
-  only a private durable token/invite digest route database, three fixed
+  a private route database with token and invite digests, project accounting,
+  dispatch and continuity records, three fixed
   worker locations with unique public TLS certificate pins, and one unique
   bootstrap secret per worker. Its process must not mount tenant state
   directories, vault keys or provider secrets. Never trust a forwarded tenant
@@ -73,20 +74,40 @@ claim policy refuses every device registration, the private inventory remains
 readable, and the deployment gives them no provider relay or egress. They
 cannot become a real or funded slot by restarting the same worker state.
 
-For the current beta the existing per-worker provider mount is an expiring private
-JSON lease, not a bare key. A missing/malformed/old plaintext value, mismatched
-slot or time, or legacy config lacking cohort/slot keeps the provider held.
-After **separate** owner authorization only, the operator provisions these exact
-fields: schema=managed-trial-v1; cohort=synthetic or testers; slot=a for synthetic
-or a/b/c for testers; workerBinding=SHA-256 of that worker's private bootstrap
-token; provider=OpenAI; model=gpt-6-luna; effort=medium; integer maxCents=110,
-maxReviews=1 and maxTurns=2; integer Unix notBefore/expiresAt, a window no more
-than 24h; projectKey=the applicable operator-funded project key. Bind that grant
-to the independently checked revision, device/invite, real rate and operator
-approval. This file must never be sent through a phone or committed.
-The worker revalidates at HTTP send; expiry or model/cohort/slot mismatch holds
-without reading other workers, accepting a personal key, renewing credit or
-contacting the provider. Do not issue or replace leases in a source-only gate.
+### One tester project
+
+After explicit authorization the Mac operator supplies one private file
+reference for a dedicated project key and the already protected role inputs.
+Only the operator can read the staging copies of `worker-<slot>/bootstrap` and
+`worker-<slot>/vault`. Use a fresh owner-only destination outside source,
+evidence and runtime state. Never put the key in argv, environment or logs.
+
+    python -B -m scripts.prepare_hosted_project --roles PRIVATE_ROLE_INPUTS \
+      --key-file PRIVATE_PROJECT_REFERENCE --destination FRESH_PRIVATE_OUTPUT \
+      --project-cents APPROVED_PROJECT_CENTS --expires-at APPROVED_UNIX_EXPIRY
+
+Both project parameters are required. The authorization lasts at most 24
+hours. Setup performs no provider check, registration, deployment or
+invitation. Provision each encrypted `worker-<slot>/trial` into only that role's
+read-only secret volume, with the matching distinct vault and bootstrap.
+The gateway gets only gateway/project with the project ceiling, validity and
+shared authorization ID at its projectFile path. Never mount the source key
+or a worker vault into the gateway. Each role requires its normal private
+owner and modes. Removing or changing a worker envelope blocks later sends.
+The gateway and worker databases bind their first policy. A change or lost
+ledger requires separate operator reconciliation. Never replace existing
+state or regenerate an authorization to restore capacity.
+
+### Separate synthetic proof
+
+Only synthetic a uses a private managed-probe-v2 JSON lease. Require cohort
+synthetic, slot a, workerBinding equal to the SHA-256 of its bootstrap,
+provider OpenAI, model gpt-6-luna, effort medium, maxCents 110, maxReviews 1,
+maxTurns 2, integer Unix notBefore and expiresAt at most 24 hours apart,
+and its own separately authorized projectKey. Legacy grants fail closed.
+The six-generated-still proof remains a single review with no audio, private
+photos or retries. Never run it or access a real key as part of offline CI.
+
 Legacy admitted/ambiguous state remains held; do not erase state to regain credit.
 
 No source file, shell argument, environment fallback, example credential or
@@ -94,7 +115,9 @@ production secret creation is part of this code. Use existing reviewed
 secret management to mount credentials securely.
 
 Gateway config must contain exactly `state`, `authority` (exact approved
-HTTPS hostname, no scheme/port), `port`, `workers`. Workers is a map with
+authority photo-curator-staging.innosage.co:8443, including the port and
+without scheme), `port`, `workers` and, exclusively for testers,
+`projectFile`. Workers is a map with
 exactly slots a/b/c; each row has `host`, `port`, `pin` (lowercase SHA-256
 DER certificate digest), `certificate` (path of public leaf PEM),
 `bootstrapFile` (gateway's corresponding private bootstrap file).
@@ -129,15 +152,11 @@ On restart the exact same immutable bindings/worker state are required.
 A private operator aggregate is available via
 `python -m backend.hosted budget --config ...` with the gateway stopped
 (workers continue running). It uses authenticated private worker-only
-budget reads. Each live worker's immutable limit is 110 cents per review
-and lifetime, with managed trial funding only; reservations survive failures,
-restart, deletion/revocation and have no automatic replenish. Three fixed
-partitions imply no more than 330 cents total authorized reservation
-under the reviewed pricing assumptions. This is not proof of provider
-pricing/actual billed usage; those remain separate approval gates.
-The report sums all funding types conservatively. No public budget
-aggregation, additional workers, account creation, renewal or automatic
-fallback. Fail closed if local state or operator record is lost.
+budget reads. The tester report compares the raw sum against the one explicit
+project total. The synthetic proof reports only 110 cents in aggregate.
+Neither returns money figures or other workers' details to a hosted tester.
+Deletion, restart and revocation preserve metering. A configuration alone
+cannot establish actual model access, pricing or a live budget.
 
 ## Cohort dispatch safety
 
@@ -156,9 +175,21 @@ worker returns a generic 503. No other tenant's state or identity is returned.
 Export/read/cancel/delete/revoke and validated human corrections remain
 available; funding and key settings do not reset holds or trigger a review.
 
-The gateway records a durable pending dispatch before forwarding a guarded
-request. A confirmed worker rejection or successful response clears the
-admission record; an uncertain response leaves it in place across restart.
+The gateway persists a pending record before forwarding a guarded request.
+A confirmed worker rejection clears it. An uncertain response leaves
+admission blocked across restart. For testers, the gateway keeps a separate
+project ledger in routes.sqlite. Each role has a continuity checkpoint and
+settled contribution to the shared total, without a personal ceiling.
+Each successful guarded request moves the checkpoint in the same worker
+transaction as its job and any debit. A positive acknowledgment replaces
+the gateway pending record with a reservation until matching, idle worker
+state settles it. A restored, missing or inconsistent ledger cannot regain
+capacity. A continuity mismatch holds the whole project. New workers start
+with empty private state. Restart requires the identity, vault, ledger and
+its original policy. Never restore both sides from an old backup as proof
+of remaining capacity. Require independent operator reconciliation against
+actual provider records after any state loss, including whole-host loss.
+
 With the gateway stopped, the operator can read
 `python -m backend.hosted dispatch-status --config ...` for the pending
 slot/route/opaque job identifier/time and private fresh availability/state.

@@ -4,7 +4,7 @@ import AVKit
 
 @MainActor @Observable final class Curator {
     enum Sheet: String, Identifiable {
-        case camera, pairing, dates, approve, connection, output, reassess, invite, aiService
+        case camera, pairing, dates, selection, approve, connection, output, reassess, invite, aiService
         var id: String { rawValue }
     }
 
@@ -65,7 +65,7 @@ import AVKit
     var sheet: Sheet? {
         didSet {
             if oldValue == .pairing && sheet != .pairing { scan = nil }
-            if oldValue == .approve && sheet != .approve {
+            if (oldValue == .approve || oldValue == .selection) && sheet != .approve && sheet != .selection {
                 offer = nil
                 returningID = nil
                 offerWarning = nil
@@ -154,7 +154,7 @@ import AVKit
         pause()
         offer = nil
         scan = nil
-        if sheet == .approve || sheet == .pairing || sheet == .camera || sheet == .invite || sheet == .aiService { sheet = nil }
+        if sheet == .selection || sheet == .approve || sheet == .pairing || sheet == .camera || sheet == .invite || sheet == .aiService { sheet = nil }
     }
 
     private func perform(_ id: String? = nil, _ work: @escaping @MainActor () async throws -> Void) {
@@ -199,7 +199,7 @@ import AVKit
                     do { try disconnect() } catch { notice = Failure.storage.localizedDescription; return }
                 }
                 if case Failure.pin = error { pinFailures += 1 }
-                if let failure = error as? Failure { notice = failure.description(hosted: connection?.endpoint.hosted == true) }
+                if let failure = error as? Failure { notice = failure.description(hosted: connection?.endpoint.hosted ?? (Endpoint.hostedOrigin != nil)) }
                 else if error is DecodingError { notice = Failure.unsafe.localizedDescription }
                 else { notice = Failure.unavailable.localizedDescription }
             }
@@ -349,8 +349,14 @@ import AVKit
             if let connection = self.connection, connection.endpoint.mode == .live {
                 _ = try await self.currentBudget(connection)
             }
-            try self.present(catalog)
+            try self.present(catalog, selecting: self.connection?.endpoint.hosted == true)
         }
+    }
+
+    func choose(_ ids: Set<String>) {
+        guard sheet == .selection, let offer, !busy else { return }
+        do { try present(offer.selecting(ids)) }
+        catch { notice = (error as? Failure ?? .unsafe).description(hosted: true) }
     }
 
     private func save(_ list: [Review]) throws {
@@ -419,7 +425,7 @@ import AVKit
         return false
     }
 
-    func present(_ catalog: Catalog) throws {
+    func present(_ catalog: Catalog, selecting: Bool = false) throws {
         guard !catalog.items.isEmpty else { throw Failure.empty }
         guard catalog.items.contains(where: { $0.asset.available }) else { throw Failure.unavailable }
         guard sceneActive, let connection else { throw Failure.disconnected }
@@ -431,7 +437,7 @@ import AVKit
         returningID = nil
         offerRevision = UUID()
         offer = catalog
-        sheet = .approve
+        sheet = selecting ? .selection : .approve
     }
 
     func refreshOffer() {

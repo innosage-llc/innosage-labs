@@ -77,6 +77,8 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
             and re.fullmatch(r"[a-f0-9]{64}", s["workerBindingSHA256"])
             and d["workerBindingSHA256"] != s["workerBindingSHA256"],
             "exact reviewed hosted runtime and separately isolated synthetic worker")
+    require(d.get("managedPolicy") == "openai-luna-medium-sponsored-1"
+            and d.get("aggregateMeteringVerified") is True, "owner-funded project policy and metering")
     require(d["cohort"] == "approved-internal-testers"
             and type(d["gatewayInstance"]) is str
             and re.fullmatch(r"testers-[A-Za-z0-9_-]{6,64}", d["gatewayInstance"])

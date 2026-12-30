@@ -129,11 +129,11 @@ try:
 for path in ('/plan','/input','/output'):
  os.chmod(path,0o700)
 for path,mode in (('/target',0o2750),('/gate',0o2750)):
- os.chown(path,0,21010);os.chmod(path,mode)
+ os.chown(path,0,22010);os.chmod(path,mode)
 print('VOLUME_LAYOUT_READY',flush=True)
 time.sleep(300)
 """
-    assert relay_uid==21010
+    assert relay_uid==22010
     command("run","-d","--name",writer,"--label","pc398.fixture="+project,"--pull","never",
             "--network","none","--user","0:0","--group-add",str(relay_uid),"--read-only",
             "--cap-drop","ALL","--security-opt","no-new-privileges","--memory","64m",

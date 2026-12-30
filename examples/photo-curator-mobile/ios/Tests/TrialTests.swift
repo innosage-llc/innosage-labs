@@ -169,7 +169,7 @@ final class ConsentPairingTests: XCTestCase {
             throw Failure.unsafe
         }
         let phone = try await Connection.pair(scan)
-        XCTAssertEqual(phone.budget?.holdCents, 54)
+        XCTAssertEqual(phone.budget?.local?.holdCents, 54)
         try Keychain.save(phone)
         XCTAssertEqual(try Keychain.read()?.scope, phone.scope)
     }

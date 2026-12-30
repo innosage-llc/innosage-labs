@@ -17,7 +17,7 @@ def base(environment="synthetic"):
 
 def plan(environment="synthetic"):
     return mode.build_plan(base(environment), "sha256:" + "2"*64,
-                           "/private/beta/photo-curator/" + environment)
+                           "/private/beta/photo-curator/" + base(environment)["profile"])
 
 
 def expr(left, right, op="=="):
@@ -61,7 +61,7 @@ class NativePlan(unittest.TestCase):
             original = base(environment)
             snapshot = copy.deepcopy(original)
             candidate = mode.build_plan(original, "sha256:" + "2"*64,
-                                        "/private/beta/photo-curator/" + environment)
+                                        "/private/beta/photo-curator/" + base(environment)["profile"])
             self.assertEqual(original, snapshot)
             mode.validate(candidate)
             self.assertEqual(candidate["baseline"]["nft"], original["nft"])
@@ -81,7 +81,7 @@ class NativePlan(unittest.TestCase):
                 self.assertNotIn("ports", control)
                 self.assertNotIn("pid", control)
                 for volume in control["volumes"]:
-                    self.assertTrue(volume["source"].startswith("/private/beta/photo-curator/" + environment + "/"))
+                    self.assertTrue(volume["source"].startswith("/private/beta/photo-curator/" + base(environment)["profile"] + "/"))
                     self.assertNotIn("/secrets/", volume["source"])
                     self.assertNotIn("/state", volume["source"])
                     self.assertNotIn("docker.sock", volume["source"])
@@ -119,6 +119,8 @@ class NativePlan(unittest.TestCase):
                                  else {"bootstrap", "vault"})
                 self.assertEqual({m["source"] for m in services["netpolicy-" + label]["volumes"]},
                                  {"policy-plan", "policy-" + label + "-input", "policy-" + label + "-output"})
+            self.assertEqual(set(volumes["gateway-secrets"]["files"]),
+                             {s + "-bootstrap" for s in "abc"} | ({"project"} if environment == "testers" else set()))
             self.assertEqual(volumes["relay-a-target"]["mode"], "2750")
             self.assertEqual(volumes["relay-a-target"]["gid"], int(services["relay-a"]["user"].split(":")[1]))
             relay_target = next(v for v in services["relay-a"]["volumes"] if v["target"] == "/run/provider-target")
@@ -155,7 +157,7 @@ class NativePlan(unittest.TestCase):
                     mode.validate(bad)
 
     def test_dedicated_loopback_connector_only_has_published_port(self):
-        for environment, octet in (("synthetic", 29), ("testers", 30)):
+        for environment, octet in (("synthetic", 28), ("testers", 30)):
             original = base(environment)
             candidate = mode.build_plan(original, "sha256:" + "2"*64,
                                         storage_mode="named-volumes-v1", ingress_mode=mode.CONNECTOR)
@@ -206,7 +208,7 @@ class NativePlan(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mode.build_plan(base(), "sha256:" + "2"*64, root)
         with self.assertRaises(ValueError):
-            mode.build_plan(base(), "sha256:" + "1"*64, "/tmp/photo-curator/synthetic")
+            mode.build_plan(base(), "sha256:" + "1"*64, "/tmp/photo-curator/synthetic-v2")
 
     def test_exact_bundle(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -37,7 +37,7 @@ def scoped_root(value, environment):
 def build_plan(base, policy_image, mount_root=None, storage_mode="bind-v1", ingress_mode=DIRECT):
     native.validate(base)
     if storage_mode == "bind-v1":
-        root = scoped_root(mount_root, base["environment"])
+        root = scoped_root(mount_root, base["profile"])
     elif storage_mode == "named-volumes-v1" and mount_root is None:
         root = None
     else:
@@ -48,7 +48,7 @@ def build_plan(base, policy_image, mount_root=None, storage_mode="bind-v1", ingr
     if policy_image == base["compose"]["services"]["gateway"]["image"]:
         raise ValueError("separate minimal policy image required")
     compose = copy.deepcopy(base["compose"])
-    default_root = "/srv/photo-curator/" + base["environment"]
+    default_root = "/srv/photo-curator/" + base["profile"]
     services = compose["services"]
     namespace_policies = copy.deepcopy(base["nft"])
     if ingress_mode == CONNECTOR:
@@ -57,7 +57,7 @@ def build_plan(base, policy_image, mount_root=None, storage_mode="bind-v1", ingr
         # Only a separate no-state fixed TCP connector has the host-inlet link;
         # its independently enforced policy forbids every other egress.
         cohort = base["environment"]
-        octet = 29 if cohort == "synthetic" else 30
+        octet = 28 if cohort == "synthetic" else 30
         addr = lambda n, last: f"172.{octet}.{n}.{last}"
         gateway, inlet, connector = addr(1, 2), addr(2, 2), addr(1, 3)
         inlet_gateway = addr(2, 1)
@@ -72,7 +72,7 @@ def build_plan(base, policy_image, mount_root=None, storage_mode="bind-v1", ingr
             raise ValueError("unexpected baseline adapter source")
         command[old_source] = connector
         app = copy.deepcopy(services["relay-a"])
-        uid = (21000 if cohort == "synthetic" else 31000) + 22
+        uid = (22000 if cohort == "synthetic" else 31000) + 22
         app.update(user=f"{uid}:{uid}", pids_limit=96, mem_limit="128m", cpus=.25,
                    command=["python", "-B", "-m", "backend.hosted_deploy_runtime", "guard",
                             "--marker", "/run/start-gate/allow.json", "--label", "ingress-connector", "--",

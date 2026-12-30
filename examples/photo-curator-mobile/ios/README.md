@@ -82,10 +82,26 @@ An offline replay is a test of the mobile workflow. Physical camera scanning, ha
 
 The ordinary build has no hosted origin and disables the InnoSage entry. For an explicitly approved private beta build, set `PHOTO_CURATOR_HOSTED_ORIGIN=https://photo-curator-staging.innosage.co:8443` in the build configuration after the service has been independently verified. No other origin is accepted. A pasted code or exact HTTPS invitation link is parsed locally and confirmed by a separate tap; no incoming URL opens a connection automatically. Universal links need separate associated-domain and website provisioning and are not enabled. This setting alone does not certify or activate a hosted backend.
 
-Hosted private beta is managed-only. The AI Service sheet exposes service status and local estimated USD limits, not personal API keys or funding controls. A missing or incompatible managed-only status blocks new AI work; the app never falls back to an owner key or personal key. Each invite permits one lifetime review and at most two paid AI turns within that review; deleting or refreshing cannot replenish the trial. The hosted client validates the exact $1.10 per-review and total limits, with a $0.54 hold and a valid remaining balance. The local service limits are not a provider invoice. The paired self-host path retains server-side credential management after authentication: saving a key is not provider verification or review consent, and removing it disables new AI work. A self-host funding change requires no retained reviews. Both paths show the destination, funding and limits before deliberate review consent. Audio remains off by default; saved reviews, withdrawal and deletion controls remain available even if new AI work is blocked.
+The hosted build exposes one private invitation and managed service status.
+After date discovery, select individual local items before review consent.
+The phone validates the sponsored policy and availability and never asks for
+a key or a funding choice. Audio defaults off. Saved decisions, withdrawal,
+deletion and sharing remain available during a hold. The unconfigured build
+preserves pinned self-host pairing and its existing account controls.
 
 ### Offline hosted welcome configuration
 
 The harness explicitly clears `PHOTO_CURATOR_HOSTED_ORIGIN` by default, even if the caller's environment sets it. `--hosted-configured` supplies only the reviewed staging origin; the built Debug **and** Release simulator Info.plist must match exactly. The selected welcome UI test runs on an empty simulator **before** fixture media, credentials and the private loopback server are prepared. It checks whether the beta invite entry is correctly available and (when available) the exact-length code control. It never submits an invite. The five existing offline UI journeys and native fixture tests still run on both configured simulator sizes during full acceptance. `tests.json` records the boolean `hostedConfigured` and distinct `welcomeTests` count (exactly one during a UI run). For a configured native run, `hostedContractTests` must be exactly six: the named unit cases are individually read from the WeekendTests xcresult inventory, not inferred from the aggregate. A welcome-only run has zero contract tests.
 
 To verify the default no-host build independently without repeating the full native suite: `python ios/verify.py --device compact --welcome-only`. The acceptance script performs this check, then both hosted-configured full suites. This evidence proves configuration and onboarding affordance, not deployed DNS, real hosted pairing, or real AI billing.
+
+The separate Debug simulator journey runs on both configured sizes, using
+only generated media, pinned loopback TLS, fake role references and scripted
+inference. It claims a fixture code, selects two stills, consents, reconciles
+a deliberately lost upload acknowledgement, compares, replaces, checks the
+lock after relaunch, waits for visible system share actions, deletes and
+revokes. It never selects a recipient. Each hosted.json records one claim,
+one simulated inference, two uploads and elapsed XCTest times including
+UI automation. The simulator compares the sole activity item with the
+generated original a002 JPEG by name and SHA-256. Release builds contain
+neither the fixture receipt writer nor a loopback override.

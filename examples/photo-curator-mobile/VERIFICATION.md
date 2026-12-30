@@ -30,16 +30,24 @@ The [Labs local check](../../scripts/recorder-gate/local-ci.mjs) uses the
 same entry point for this example.
 
 ```sh
-bash scripts/accept.sh --evidence "$HOME/PhotoCuratorChecks/$(uuidgen)"
+~/.local/bin/with-build-scratch run -- bash scripts/accept.sh --evidence "$HOME/PhotoCuratorChecks/$(uuidgen)" --offline-dependencies "$CACHED_RUNTIME_IMAGE_ID"
 ```
 
+- For offline Docker builds supply a trusted immutable cached runtime image
+  ID with the same pinned Python layers. The gate copies only site-packages,
+  runs both Dockerfiles with networking disabled and checks the pinned
+  requirements. Omitting this argument permits the normal package build.
 - The script clears provider credentials for its children. No API key,
   billed inference, consumer login or real media is needed. Ignore results
   with a nonzero exit, `dirty: true`, an unexpected revision or a result
   other than `local automation passed`. A partial `--core-only` run is for
   development. It omits the native app and v2.1 regression gate.
 - Read `summary.json`, the five comparison JSON files, `desktop-health.json`
-  and each `ios/<size>/` receipt, test count and eighteen walkthrough captures. Check both the replay journey and the separate scripted AI decline, including disabled start, cancellation and revocation.
+  and each `ios/<size>/` receipt, test count and walkthrough captures. Both
+  configured sizes must include hosted.json and eight hosted captures.
+  The hosted test waits for a loaded system action without sharing and
+  checks the file handed to UIKit against the generated a002 JPEG by
+  name, count and SHA-256. Only the simulator fixture records a digest. Check both the replay journey and the separate scripted AI decline, including disabled start, cancellation and revocation.
   Compare the revision with `git rev-parse HEAD`. Private Xcode result
   bundles stay in a separate sibling directory ending in `-private`. Keep
   them local. Review captures before sharing any evidence.
@@ -64,6 +72,7 @@ bash scripts/accept.sh --evidence "$HOME/PhotoCuratorChecks/$(uuidgen)"
 | `python -B -m fixtures.trial` | Pinned HTTPS with non-loopback DNS and sockets denied in both Python peers. Counts accepted bytes independently, interrupts an upload, replaces a pick and restarts the server. Includes sound off, sound on and scale. |
 | `python -B -m backend.sdk_smoke` | Official SDK and private App Server, three actual JPEG previews and one requested detail, new thread, scripted Responses stream |
 | `python -B -m fixtures.codex_replay` | Phone-like HTTPS client, actual private SDK, scripted Responses endpoint, four review turns including a crop-capable detail request and a timed clip |
+| `python ios/verify.py --device compact --hosted-configured --hosted-journey-only --hosted-accessibility` | Full simulated invite, selection, interruption, correction, share verification and deletion at maximum text, dark appearance and increased contrast |
 | `python ios/verify.py --device compact --case small` | Native Release build, Debug tests, generated Photos imports, paired touch journey, relaunch and share sheet on a disposable iPhone |
 | `python ios/verify.py --device large --case scale` | Same checks with 100 photos including the Live Photo and ten videos. Use fresh output paths as documented in the iOS guide. |
 

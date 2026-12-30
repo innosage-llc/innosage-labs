@@ -13,9 +13,11 @@ enum Failure: Error, LocalizedError {
     func description(hosted: Bool) -> String {
         if hosted {
             switch self {
-            case .http(429): return "The InnoSage trial limit has been reached. Each invite allows one lifetime review and at most two paid turns. An exhausted trial cannot be reset. Your saved choices remain available."
-            case .missingBudget: return "The InnoSage trial limits couldn’t be confirmed. Check AI Service before continuing. You can still share saved choices or cancel."
-            case .http(403): return "The InnoSage trial couldn’t confirm your review permission. Check AI Service before continuing."
+            case .http(401), .http(410): return "This invitation or connection is no longer valid. Ask the beta operator for help."
+            case .disconnected: return "Check your internet connection. Your saved choices stay on this iPhone."
+            case .http(429): return "New AI work is paused. Check the service later. Your saved choices remain available."
+            case .missingBudget: return "The InnoSage service couldn’t be confirmed. Check AI Service before continuing. You can still share saved choices or cancel."
+            case .http(403): return "InnoSage couldn’t confirm your review permission. Check AI Service before continuing."
             default: break
             }
         }
@@ -175,7 +177,7 @@ enum Funding: String, Codable {
     case trial, owner, byok, disabled
     var label: String {
         switch self {
-        case .trial: "InnoSage trial credits"
+        case .trial: "InnoSage covers the AI review"
         case .owner: "Server owner’s OpenAI project"
         case .byok: "Your own OpenAI project"
         case .disabled: "AI disabled"
@@ -204,24 +206,66 @@ struct FundingSelection: Encodable { let funding: Funding }
 struct Pair: Encodable { let origin, challenge: String }
 struct Paired: Codable { let token: String; let mode: Mode; let provider: String }
 
-struct Budget: Codable {
+struct LocalLimits: Codable {
     let jobCents, totalCents, remainingCents, holdCents: Int
+}
 
-    var canBegin: Bool { remainingCents >= holdCents }
-    var consent: String { "openai-luna-medium-1/\(jobCents)/\(totalCents)/\(holdCents)" }
-
-    func sameLimits(as other: Budget) -> Bool {
-        jobCents == other.jobCents && totalCents == other.totalCents && holdCents == other.holdCents
+enum Budget: Codable {
+    static let sponsoredPolicy = "openai-luna-medium-sponsored-1"
+    struct Hosted: Codable {
+        let policy: String
+        let available: Bool
     }
 
+    case local(LocalLimits)
+    case hosted(Hosted)
+
+    init(jobCents: Int, totalCents: Int, remainingCents: Int, holdCents: Int) {
+        self = .local(LocalLimits(jobCents: jobCents, totalCents: totalCents,
+                                  remainingCents: remainingCents, holdCents: holdCents))
+    }
+
+    init(from decoder: Decoder) throws {
+        if let hosted = try? Hosted(from: decoder) { self = .hosted(hosted) }
+        else { self = .local(try LocalLimits(from: decoder)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .hosted(let terms): try terms.encode(to: encoder)
+        case .local(let limits): try limits.encode(to: encoder)
+        }
+    }
+
+    var local: LocalLimits? {
+        if case .local(let limits) = self { return limits }
+        return nil
+    }
+
+    var canBegin: Bool {
+        switch self {
+        case .hosted(let terms): terms.available
+        case .local(let limits): limits.remainingCents >= limits.holdCents
+        }
+    }
+
+    var consent: String {
+        switch self {
+        case .hosted(let terms): terms.policy
+        case .local(let limits): "openai-luna-medium-1/\(limits.jobCents)/\(limits.totalCents)/\(limits.holdCents)"
+        }
+    }
+
+    func sameLimits(as other: Budget) -> Bool { consent == other.consent }
+
     func validate(hosted: Bool = false) throws {
-        guard holdCents == 54, (holdCents...1_000_000).contains(jobCents),
-              (jobCents...1_000_000).contains(totalCents),
-              (0...totalCents).contains(remainingCents) else { throw Failure.unsafe }
-        if hosted {
-            // No expanded or alternative budget may be consented to in
-            // the managed internal beta, even if the server sends it.
-            guard jobCents == 110, totalCents == 110 else { throw Failure.unsafe }
+        switch self {
+        case .hosted(let terms):
+            guard hosted, terms.policy == Self.sponsoredPolicy else { throw Failure.unsafe }
+        case .local(let limits):
+            guard !hosted, limits.holdCents == 54, (limits.holdCents...1_000_000).contains(limits.jobCents),
+                  (limits.jobCents...1_000_000).contains(limits.totalCents),
+                  (0...limits.totalCents).contains(limits.remainingCents) else { throw Failure.unsafe }
         }
     }
 }
@@ -238,7 +282,7 @@ struct Asset: Codable, Identifiable, Equatable {
         var label: String { self == .live ? "Live Photo" : rawValue.capitalized }
         var icon: String { self == .live ? "livephoto" : self == .photo ? "photo" : "film" }
     }
-    let id: String
+    var id: String
     let kind: Kind
     var durationMs: Int
     let day, minute: Int

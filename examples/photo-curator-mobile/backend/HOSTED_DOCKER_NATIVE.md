@@ -60,7 +60,7 @@ helper into **only** this project's fresh app-specific volumes. Verify
 actual Unix UID/GID/modes and no-copy mounts before the first application
 start; root-owned setgid directories, role GID read/execute but not write,
 and distinct state owned by that role. Provision role config.json and every
-bootstrap, vault or trial input as a role-owned regular file, using its exact
+bootstrap, vault, project or trial input as a role-owned regular file, using its exact
 manifest uid/gid and mode 0400. Check the file itself (not only the volume
 directory) from the nonroot runtime. A root-owned or group-readable 0440
 file cannot pass the unchanged private-file reader. Apply file ownership
@@ -75,7 +75,7 @@ readback, not granted by the controller itself. Do not inspect raw state/
 credentials during readback. Secret provision and actual deployment remain
 separately approved; a source-level manifest is not proof of their ownership.
 Explicit bind-v1 is supported only at an approved private POSIX cohort root
-ending in photo-curator/synthetic or photo-curator/testers, after independent
+ending in photo-curator/synthetic-v2 or photo-curator/testers, after independent
 actual mount ownership verification; never mount an unrelated host path.
 
 ## Build and validation (no registry action)

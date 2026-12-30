@@ -27,6 +27,7 @@ def candidate(roster=None, now=None):
                tlsVerified=True, proxyPrivacyVerified=True, linuxConfinementVerified=True,
                workerNamespacePolicyVerified=True, ipEgressVerified=True,
                providerStandardPricingVerified=True, recoveryAndLimitsVerified=True, noSyntheticStateReused=True,
+               managedPolicy="openai-luna-medium-sponsored-1", aggregateMeteringVerified=True,
                networkControl=network_fixture("testers"))
     started = int(now.timestamp())-240
     conditions = dict(linuxConfinementVerified=True,workerNamespacePolicyVerified=True,ipEgressVerified=True,
@@ -85,7 +86,8 @@ class HostedRelease(unittest.TestCase):
     def test_real_hosted_proof_per_stage_and_exact_roster(self):
         p,d,i,s,originals = candidate()
         verify(p,"upload",raw(d),raw(i),raw(s),raw(i),*map(raw, originals))
-        for delta in (dict(active=False), dict(origin="https://other.invalid"), dict(revision="z"*40),
+        for delta in (dict(managedPolicy="managed-trial-v1"), dict(aggregateMeteringVerified=False),
+                      dict(active=False), dict(origin="https://other.invalid"), dict(revision="z"*40),
                       dict(proxyPrivacyVerified=False), dict(networkControl=network_fixture()),
                       dict(networkControl=network_fixture("testers", "native-host-nsenter-v1")),
                       dict(workerBindingSHA256=s["workerBindingSHA256"]),

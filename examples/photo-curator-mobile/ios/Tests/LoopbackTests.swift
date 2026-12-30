@@ -391,7 +391,7 @@ final class LoopbackTests: XCTestCase {
             XCTFail("Rejected creation left a job")
         } catch Failure.http(404) {}
         let budget = try await api.budget()
-        XCTAssertLessThan(budget.remainingCents, budget.holdCents)
+        XCTAssertFalse(budget.canBegin)
         let changed = Curator(readConnection: { phone })
         changed.refreshService()
         await changed.task?.value
@@ -433,7 +433,7 @@ final class LoopbackTests: XCTestCase {
         let stillRunning = try await api.job(other.id)
         XCTAssertEqual(stillRunning.status, .reviewing)
         let current = try await api.budget()
-        XCTAssertEqual(current.remainingCents, budget.remainingCents)
+        XCTAssertEqual(current.local?.remainingCents, budget.local?.remainingCents)
         try await api.remove()
         do {
             _ = try await api.job(own.id)

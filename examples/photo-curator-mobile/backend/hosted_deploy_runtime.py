@@ -44,7 +44,8 @@ def target_record(cohort, slot, address, verified_at, expires):
         raise ValueError("public IPv4 required")
     if type(verified_at) is not int or type(expires) is not int or verified_at <= 0 or not 0 < expires - verified_at <= 86400:
         raise ValueError("bounded provider TTL required")
-    return {"provider": PROVIDER, "cohort": cohort, "slot": slot, "ipv4": str(ip),
+    return {**({"profile": "synthetic-v2"} if cohort == "synthetic" else {}),
+            "provider": PROVIDER, "cohort": cohort, "slot": slot, "ipv4": str(ip),
             "verifiedAt": verified_at, "expires": expires}
 
 

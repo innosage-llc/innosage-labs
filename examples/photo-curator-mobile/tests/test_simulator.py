@@ -1,6 +1,7 @@
 """Synthetic diagnostics and the real Weekend admission/teardown path, no devices."""
 import contextlib
 from datetime import datetime, timezone
+import hashlib
 import json
 import plistlib
 from pathlib import Path
@@ -18,6 +19,23 @@ sys.path.pop(0)
 
 FIRST = "AAAAAAAA-AAAA-4AAA-9AAA-AAAAAAAAAAAA"
 SECOND = "BBBBBBBB-BBBB-4BBB-9BBB-BBBBBBBBBBBB"
+
+
+class HostedShare(unittest.TestCase):
+    original = b"\xff\xd8\xffgenerated-second-photo"
+    item = {"file": "a002.jpeg", "sha256": hashlib.sha256(original).hexdigest()}
+
+    def test_both_jpeg_suffixes_for_the_exact_corrected_original(self):
+        for name in ("a002.jpg", "a002.jpeg"):
+            verify.check_hosted_share([self.item | {"file": name}], self.original)
+
+    def test_wrong_selection_extra_items_and_wrong_bytes_fail(self):
+        wrong = hashlib.sha256(b"\xff\xd8\xffgenerated-first-photo").hexdigest()
+        for shared in ([], [self.item, self.item], [self.item | {"file": "a001.jpeg"}],
+                       [self.item | {"file": "a002.png"}], [self.item | {"sha256": wrong}],
+                       [self.item | {"file": "a001.jpeg", "sha256": wrong}], [{}], None):
+            with self.subTest(shared=shared), self.assertRaises(verify.GateError):
+                verify.check_hosted_share(shared, self.original)
 
 
 class BootHealth(unittest.TestCase):
@@ -120,6 +138,7 @@ class WeekendEntry(unittest.TestCase):
         self.enterContext(patch.object(verify, "run", self.run_command))
         self.enterContext(patch.object(verify, "service", self.service))
         self.enterContext(patch.object(verify, "screenshots"))
+        self.hosted = self.enterContext(patch.object(verify, "hosted_journey", return_value=1))
 
     @contextlib.contextmanager
     def service(self, provided, directory, *, focus=False, controls=False):
@@ -136,6 +155,10 @@ class WeekendEntry(unittest.TestCase):
         yield qr
 
     def run_command(self, *args, **kwargs):
+        if args[:2] == ("git", "rev-parse"):
+            return "a" * 40 + "\n" + "b" * 40
+        if args[:2] == ("git", "status"):
+            return ""
         if "fixtures.weekend" in args:
             args[3].mkdir()
             (args[3] / "receipt.json").write_text(json.dumps(dict(destination="127.0.0.1", originals=0,
@@ -262,6 +285,7 @@ class WeekendEntry(unittest.TestCase):
             self.assertIs(counts["hostedConfigured"], True)
             self.assertEqual(counts["welcomeTests"], 1)
             self.assertEqual(counts["journeyTests"], 5)
+            self.assertEqual(counts["hostedJourneyTests"], 1)
             self.assertEqual(counts["hostedContractTests"], 6)
         self.assertEqual(self.contract_queries, ["WeekendTests", "WeekendTests"])
         self.assertEqual(self.selectors.count("-only-testing:WeekendJourney/JourneyTests/testHostedWelcomeConfigured"), 2)

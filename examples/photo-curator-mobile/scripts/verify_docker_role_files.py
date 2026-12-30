@@ -13,6 +13,7 @@ import re
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -103,7 +104,7 @@ finally:
 """
 
 
-def run_fixture(image):
+def run_fixture(image, tester_inputs=None):
     project = "pc-role-fixture-" + uuid.uuid4().hex
     label = "pc.role.fixture=" + project
     require(docker("image", "inspect", image, "--format", "{{.Id}}").stdout.strip() == image,
@@ -117,7 +118,7 @@ def run_fixture(image):
     now = int(time.time())
 
     def make_plan(pins):
-        base = baseline.build_plan("synthetic", image, baseline.AUTHORITY, synthetic_ip,
+        base = baseline.build_plan("testers" if tester_inputs else "synthetic", image, baseline.AUTHORITY, synthetic_ip,
                                    pins, now, now+600)
         policy = "sha256:" + "2"*64
         if policy == image:
@@ -182,6 +183,8 @@ def run_fixture(image):
             config = dict(base["configs"][role], host="127.0.0.1", gatewayIP="127.0.0.1")
             values = {role+"/config.json": json.dumps(config), role+"/bootstrap": token[slot],
                       role+"/vault": vault, role+"/trial": "fixture-disabled-no-provider-key"}
+            if tester_inputs:
+                values.update({key: tester_inputs[key] for key in values if key != role+"/config.json"})
             service, mounts = provision(role, plan, values)
             public = run(role, mounts, service["user"], ["python", "-B", "-c", START, role])
             require(public.count("-----BEGIN CERTIFICATE-----") == 1
@@ -192,8 +195,10 @@ def run_fixture(image):
                                 for s,pem in leaves.items()})
         cfg = base["configs"]["gateway"]
         values = {"gateway/config.json": json.dumps(cfg)}
+        if tester_inputs:
+            values["gateway/project"] = tester_inputs["gateway/project"]
         for s in "abc":
-            values[f"gateway/{s}/bootstrap"] = token[s]
+            values[f"gateway/{s}/bootstrap"] = tester_inputs[f"worker-{s}/bootstrap"] if tester_inputs else token[s]
             values[f"gateway/{s}/leaf.pem"] = leaves[s]
         service, mounts = provision("gateway", plan, values)
         # The one-shot initialization invite digest fixture is supplied through
@@ -240,6 +245,19 @@ def main():
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", args.runtime_image):
         parser.error("immutable local runtime image required")
     run_fixture(args.runtime_image)
+    # Prove the project setup reaches the shipping worker and gateway CLI file
+    # readers. Nothing from the fake operator reference goes into an image.
+    from fixtures.hosted import prepare_fixture
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        _, prepared = prepare_fixture(root, 500)
+        private = {"gateway/project": (prepared / "gateway/project").read_text()}
+        for slot in "abc":
+            role = "worker-" + slot
+            for name in ("bootstrap", "vault", "trial"):
+                source = prepared if name == "trial" else root
+                private[role + "/" + name] = (source / role / name).read_text()
+        run_fixture(args.runtime_image, private)
 
 
 if __name__ == "__main__":

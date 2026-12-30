@@ -12,9 +12,11 @@ import sys
 import threading
 import time
 
+from cryptography.fernet import Fernet, InvalidToken
+
 from .protocol import Error, fields, require
 from .server import HOSTS, Handler, Service
-from .storage import Limits
+from .storage import Limits, Sponsored
 from .credentials import valid_key
 from .review_support.transport import MODEL, EFFORT
 
@@ -43,8 +45,7 @@ def bootstrap_digest(path):
 
 def trial_credential(path, *, cohort, slot, binding, clock=time.time):
     """Read a dedicated per-slot offline-approved lease; legacy raw keys never enable hosted AI."""
-    if not ((cohort == "synthetic" and slot == "a")
-            or (cohort == "testers" and slot in ("a", "b", "c"))):
+    if cohort != "synthetic" or slot != "a":
         return None
     try:
         def unique(pairs):
@@ -53,7 +54,7 @@ def trial_credential(path, *, cohort, slot, binding, clock=time.time):
                 raise ValueError("duplicate field")
             return values
         lease = json.loads(secret_file(Path(path)), object_pairs_hook=unique)
-        fixed = dict(schema="managed-trial-v1", cohort=cohort, slot=slot,
+        fixed = dict(schema="managed-probe-v2", cohort=cohort, slot=slot,
                      workerBinding=binding, provider="OpenAI", model=MODEL, effort=EFFORT,
                      maxCents=LIMIT, maxReviews=1, maxTurns=2)
         times = ("notBefore", "expiresAt")
@@ -67,6 +68,32 @@ def trial_credential(path, *, cohort, slot, binding, clock=time.time):
         return lease["projectKey"]
     except (OSError, ValueError, UnicodeError, RecursionError):
         return None
+
+
+def project_credential(path, vault, slot, binding, *, clock=time.time):
+    """The mounted envelope is sealed for one worker. Never read an ambient key."""
+    try:
+        lease = json.loads(Fernet(vault).decrypt(secret_file(path)))
+        fields(lease, "policy", "authorization", "slot", "workerBinding", "projectKey",
+               "notBefore", "expiresAt")
+        policy = Sponsored(lease["authorization"])
+        start, end = lease["notBefore"], lease["expiresAt"]
+        if (lease["policy"] != policy.consent or slot not in ("a", "b", "c")
+                or lease["slot"] != slot or lease["workerBinding"] != binding
+                or type(start) is not int or type(end) is not int or not 0 < end - start <= 86400
+                or not valid_key(lease["projectKey"]) or not lease["projectKey"].startswith("sk-proj-")):
+            raise ValueError
+    except (OSError, Error, ValueError, TypeError, InvalidToken, RecursionError):
+        raise ValueError("Invalid managed project envelope") from None
+
+    def key():
+        if start <= clock() < end:
+            # Removal or replacement invalidates a running worker until restart.
+            if json.loads(Fernet(vault).decrypt(secret_file(path))) == lease:
+                return lease["projectKey"]
+        return None
+
+    return policy, key
 
 
 class WorkerHandler(Handler):
@@ -98,7 +125,7 @@ class WorkerHandler(Handler):
 
 class Worker(Service):
     def __init__(self, state, host, port, gateway_ip, bootstrap, *, credentials=None, reviewer=None,
-                 claim_enabled=True, **kwargs):
+                 claim_enabled=True, project=None, **kwargs):
         if not re.fullmatch(r"[0-9a-f]{64}", bootstrap):
             raise ValueError("invalid bootstrap digest")
         self.gateway_ip = ipaddress.IPv4Address(gateway_ip)
@@ -116,7 +143,10 @@ class Worker(Service):
         options = {"credentials": credentials} if credentials is not None else {"reviewer": reviewer}
         if credentials is None and reviewer is None:
             raise ValueError("managed credentials required")
-        super().__init__(state, host, port, "live", limits=Limits(LIMIT, LIMIT), managed_trial=(credentials is not None), **options, **kwargs)
+        if project is not None and (not isinstance(project, Sponsored) or credentials is None):
+            raise ValueError("Sponsored workers require a project")
+        super().__init__(state, host, port, "live", limits=project or Limits(LIMIT, LIMIT),
+                         managed_trial=credentials is not None and project is None, **options, **kwargs)
         self.RequestHandlerClass = WorkerHandler
         try:
             self.ledger.enable_hosted_dispatch()
@@ -160,9 +190,9 @@ def main():
     os.environ.pop("OPENAI_API_KEY", None)
     cfg = json.loads(secret_file(args.config))
     fields(cfg, "state", "host", "port", "gatewayIP", "bootstrapFile", "vaultKeyFile", "trialKeyFile",
-           *(("cohort", "slot") if "cohort" in cfg or "slot" in cfg else ()))
-    cohort, slot = cfg.get("cohort"), cfg.get("slot")
-    if cohort is not None and (cohort not in ("synthetic", "testers") or slot not in ("a", "b", "c")):
+           "cohort", "slot")
+    cohort, slot = cfg["cohort"], cfg["slot"]
+    if cohort not in ("synthetic", "testers") or slot not in ("a", "b", "c"):
         raise ValueError("unexpected hosted slot")
     binding = bootstrap_digest(Path(cfg["bootstrapFile"]))
     state = Path(cfg["state"])
@@ -173,11 +203,18 @@ def main():
     trial = cfg["trialKeyFile"]
     if trial is not None and (type(trial) is not str or not trial):
         raise ValueError("explicit provider path or null synthetic spare required")
-    operator_key = (lambda: trial_credential(trial, cohort=cohort, slot=slot, binding=binding)) if trial is not None else None
-    manager = CredentialManager(state, secret_file(Path(cfg["vaultKeyFile"])).strip(),
+    if (trial is None) != (cohort == "synthetic" and slot != "a"):
+        raise ValueError("funded role mismatch")
+    vault = secret_file(Path(cfg["vaultKeyFile"])).strip()
+    project = operator_key = None
+    if cohort == "testers":
+        project, operator_key = project_credential(trial, vault, slot, binding)
+    elif trial is not None:
+        operator_key = lambda: trial_credential(trial, cohort=cohort, slot=slot, binding=binding)
+    manager = CredentialManager(state, vault,
                                 default_funding="trial", operator_key=operator_key, allow_byok=False)
     with Worker(state, cfg["host"], cfg["port"], cfg["gatewayIP"],
-                binding, credentials=manager,
+                binding, credentials=manager, project=project,
                 claim_enabled=trial is not None) as worker:
         worker.run_until_stopped()
 

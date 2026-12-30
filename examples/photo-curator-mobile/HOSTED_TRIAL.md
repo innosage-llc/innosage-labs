@@ -15,37 +15,27 @@ See #398 and #407–#411.
    with the named reviewed service. No Mac, terminal or router setup.
    The app needs a fixed explicit reviewed build input for the staging origin;
    an unconfigured build does not fake a connection.
-3. **AI service** shows InnoSage-funded OpenAI and its limits. No key is
-   required or accepted on InnoSage hosting. Optional **Use my own server**
-   keeps QR/TLS pin and owner-enabled BYOK. Do not send keys to support.
-4. **Curate Last Weekend** → choose only a few local copies you are comfortable
-   processing → preview the exact data, service and maximum cost → consent.
-   Compare the suggested group/picks, replace one, share an original locally.
-   No automatic modification of the Photos library or its backup.
+3. Select **Choose from last weekend** or a date range, then tap the local
+   photos to consider. The hosted build shows only the invite path. InnoSage
+   covers the review. There is no key, billing or computer setup on the phone.
+4. Check the selection count, destination, provider and data handling before
+   consenting. Compare the suggested group, replace a pick, reopen the locked
+   selection and share an original locally. Photos remains unchanged.
 5. Confirm originals/backup unaffected and saved local choices reopen. Try
    explicit cancel/retry/decline audio, delete the review and revoke access.
    Report model taste/first useful pick versus operational success separately.
 
 ## Deployment choice and isolation
 
-The preferred first deployment uses InnoSage's reviewed existing infrastructure
-pattern: separate HTTPS VPS ingress and private Linux service hosting behind
-scoped transport. Recorder's environment-specific guest/gateway credential,
-secure storage and explicit upload are precedents, not permission to share
-its paid Router, provider credential or Draft API. FrameCut's static Pages
-client is not a host for this Python/SDK media service. See the private
-InnoSage Infra source of truth for actual available host/route and maintenance
-approval. Mac Studio's current routing/forwarding cannot establish LAN-only
-reachability; do not activate its inert trial service on that assumption.
-A static frontend or an arbitrary tunnel is not the hosted backend.
+The proposed backend is the owner's Mac Studio running the isolated Linux
+containers. Its private loopback listener requires separately approved HTTPS
+ingress and authenticated forwarding. Preserve the existing Recorder, Draft,
+transcription and gateway services. The team supplies one dedicated server-side project key for testers.
 
-Propose the exact staging hostname `photo-curator-staging.innosage.co` and a
-separate deployment owned by the approved team. Before provisioning, verify
-existing spare compute/disk and kernel support; confirm hosting budget if
-new resources are needed. Use a new app-specific ingress route, not changes
-to another product's route, Tailscale, forwarding or public DNS defaults.
-Use a scoped Infra change with independent review, approved account/project
-and explicit rollback. No broad Cloudflare analytics/Zaraz/session replay or
+Recheck the existing app-specific staging hostname and its sole route
+under separate authority. Verify spare compute, disk and kernel support.
+Keep unrelated forwarding, DNS and proxy configuration unchanged.
+No broad Cloudflare analytics/Zaraz/session replay or
 cache on any hosted media/auth/credential response. Check proxy/system logs
 do not contain invite, Authorization, key, user data, filenames or media.
 The TLS endpoint is Internet-reachable only after approval, invitation-bound;
@@ -55,11 +45,11 @@ Deploy the dedicated non-root gateway and exactly three tenant workers from
 the reviewed image and commit, on isolated private links and owner-only
 persistent encrypted state. See [gateway runtime/config](backend/HOSTED_GATEWAY.md) and the
 [app-specific deployment plan](backend/HOSTED_DEPLOYMENT.md).
-Separate UIDs, files, TLS identities, bootstrap references, vault master keys,
-and provider credentials for the workers. No Docker socket, privilege or
-shared writable volumes. Gateway only receives its corresponding private
-bootstrap mounts and public leaf trust certificates, never tenant media,
-vault or provider keys. TLS verification and private source checks apply
+Separate UIDs, files, TLS identities, bootstrap references, vault master keys and
+role-bound envelopes for one dedicated tester project. No Docker socket, privilege or
+shared writable volumes. The gateway receives bootstrap mounts, project
+metadata and public leaf trust certificates. It forwards reduced evidence
+without storing it and cannot read vaults or provider keys. TLS verification and private source checks apply
 before any forwarded payload. Enforce verified egress policy: gateway only
 its three private worker destinations, workers only necessary approved DNS
 and OpenAI HTTPS; no lateral worker access. SDK child must have enforceable
@@ -81,32 +71,27 @@ unrelated :443 owner, subject to a fresh infrastructure preflight.
 
 The exact source contract is `https://photo-curator-staging.innosage.co:8443`. The iOS reviewed
 origin, invite parser, release/verification origin checks, exact backend
-authority/Host validation, Caddy fragment and per-cohort proof must agree.
+authority/Host validation, private forward and per-cohort proof must agree.
 Pin that exact HTTPS origin including port, keep normal public TLS
 verification and refuse redirects; do not accept both 443 and 8443, alternate
 hostnames or arbitrary ports. Preserve original Host including :8443 as the
 exact authority. Actual DNS, certificate, private transport and deployed
 service verification remain separate operational evidence.
 
-- Verify public authoritative records and VPS identity. Proposed *new exact*
-  DNS-only CNAME `photo-curator-staging.innosage.co` → `vps-01.innosage.co`,
-  TTL 300, no wildcard or prior-record changes. A wildcard answer alone is
-  not evidence that the app exists.
-- Preflight existing :8443 TLS/ACME listener, loaded Caddy site inventory,
-  untouched 443 owner, origin IP and private reachability. Introduce only
-  the exact approved :8443 site with its public certificate and one dedicated
-  private authenticated upstream to the Mac Studio qualified app loopback.
-  Select the free app-specific private forward/port and exact identity from
-  actual operator readback; never expose the Mac LAN or borrow an existing
-  transcription/Recorder upstream. Do not start another Caddy or change
-  common proxy defaults. No payload, access-log, analytics or cache for
-  credential/media endpoints.
-- The Mac Studio Docker connector remains bound only to approved loopback;
-  initially the synthetic cohort port 18743, later testers port 18744 only
-  after complete exclusive switch and fresh worker/pin/namespace proof.
-  Private transported connections must terminate at that loopback, not a
-  generic host subnet. If Mac Studio/offline forwarding fails, return
-  service-unavailable, with no VPS-side buffering or alternate provider.
+- The last #419 record had the exact staging CNAME, VPS Caddy site and
+  private Mac Studio TCP 18745 forward to old Mac loopback 18743. This
+  history cannot establish current DNS, ownership or reachability. Keep
+  ingress closed while any live fact or approval is missing. No new DNS,
+  site, listener or common proxy defaults are part of this offline work.
+- Independently verify the existing site, TLS certificate and authenticated
+  private peer under separate authority. Preserve the original Host
+  `photo-curator-staging.innosage.co:8443` and the single private hop.
+  Preserve #419 state, quiesce its route and verify only one effective
+  forward from private TCP 18745 to the selected **Mac** loopback connector
+  (synthetic-v2 18746 or testers 18744). Neither the VPS loopback nor the
+  private port is a connector target. Require fresh end-to-end readback,
+  no redirects, fallback, cache, sensitive logging or alternate provider.
+  See backend/HOSTED_DEPLOYMENT.md for exact offline receipt checks.
 - Verify protected data storage: all role-specific mounts owner-only, distinct
   vault/worker TLS identities and CSPRNG bootstrap/invite values, dedicated
   encrypted-at-rest Docker data storage. The credential vault encrypts keys
@@ -122,10 +107,9 @@ service verification remain separate operational evidence.
   exact DNS/TLS, invite-only access, wrong-path and tenant denial, no public
   alternate cohort or fallback, no logging/retention surprises and existing
   route continuity. Endpoint activation is not TestFlight or paid-trial
-  approval. Rollback cuts the dedicated app site/forward/alias as authorized,
-  preserving state and other services.
+  approval. Hold on any mismatch and fix forward with state intact.
 
-## Proposed trial budget, not spend authorization
+## Managed project and separate synthetic proof
 
 Verified public Standard price documentation (2026-12-28):
 [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) and
@@ -135,20 +119,19 @@ caching, premiums and taxes still need explicit operator verification before
 paid execution. Current payload pins Luna / medium, Standard default,
 no tools, 8,192 output limit and store=false. Conservative worst case
 1,050,000 input tokens at $0.50/M (long 12h cache write) plus 8,192 output at
-$0.75/M = $0.531144; reserve $0.54 before each dispatch. The proposed hard
-app-side lifetime/review partition is $1.10 per tenant (three = $3.30,
-no more than two actual turns in one admitted review, even when the
-first turn is inexpensive). No silent retry, fallback, replenishment or budget reset.
-Actual provider charges, taxes and regional premiums can differ from a local
-estimate; verify Standard terms and preserve unexpected observed overages and
-hold further work, not clip amounts to a cap. Gateway admission checks
-fresh private state for all three workers and blocks new paid requests while
-a provider turn, uncertain dispatch, crash marker or metering anomaly is
-unresolved; safe local/edit/read/delete/revoke functions remain available.
-No automatic cohort reset or unknown-provider retry. A separate synthetic slot at
-$1.10 plus three later tester slots at $1.10 yields a $4.40 app-side ceiling across
-these four partitions, not a provider invoice guarantee. Neither stage is activated
-by source approval. Hosted delegated user-account authorization is future work.
+$0.75/M = $0.531144; reserve $0.54 before each dispatch. That reservation is charged against a
+single explicitly approved project total. There is no default live budget,
+per-person monetary limit, review count or turn allotment. A private gateway
+serializes work using its own durable project accounting and all three current ledgers. Pending dispatch, missing
+state, in-flight work, expiry, unknown usage or insufficient aggregate capacity
+blocks new work. Restart, revocation and deletion preserve accounting.
+Use the [private project preparation procedure](backend/HOSTED_GATEWAY.md).
+Estimates cannot establish provider billing or authorize spend.
+
+The synthetic-v2 gateway is separate from #419 and the tester project. Only
+synthetic a can claim. Its single six-generated-still review has a $1.10 app
+cap, at most two inference turns, no retries, no audio and no real photos.
+Keep that probe unexecuted until separately authorized.
 
 ## Qualification and handoff
 

@@ -144,4 +144,4 @@ class ProcessBoundary(unittest.TestCase):
             with self.assertRaises(Error) as denied:
                 targets["b"].call("GET","/v2/jobs/"+body["id"],tokens["a"])
             self.assertEqual(denied.exception.code,401)
-            self.assertEqual(registry.budget()["totalCents"],330)
+            self.assertEqual(registry.budget()["totalCents"],110)

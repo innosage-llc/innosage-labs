@@ -10,6 +10,7 @@ import os
 import queue
 import secrets
 import sqlite3
+import stat
 import threading
 from contextlib import contextmanager
 
@@ -55,6 +56,18 @@ TRIAL_TURNS = 2
 
 
 @dataclass(frozen=True)
+class Sponsored:
+    """Only a serialized gateway may admit work against the shared project."""
+    authorization: str
+    consent = "openai-luna-medium-sponsored-1"
+
+    def __post_init__(self):
+        if (type(self.authorization) is not str or len(self.authorization) != 64
+                or not set(self.authorization) <= set("0123456789abcdef")):
+            raise ValueError("Missing project authorization")
+
+
+@dataclass(frozen=True)
 class Limits:
     job: int
     total: int
@@ -87,12 +100,43 @@ def private_state(path):
         os.close(fd)
 
 
-def database(path):
+def check_accounting(db, authorization):
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if ((authorization is not None) != ("sponsored_project" in tables)
+            or not {"spend", "metering_hold"} <= tables
+            or db.execute("SELECT singleton,typeof(micros),micros>=0 FROM spend").fetchall() != [(1, "integer", 1)]):
+        raise ValueError("Invalid accounting state")
+    if authorization is not None:
+        rows = db.execute("SELECT * FROM sponsored_project").fetchall()
+        if (len(rows) != 1 or len(rows[0]) != 3 or rows[0][:2] != (1, authorization)
+                or type(rows[0][2]) is not str or len(rows[0][2]) != 64
+                or not set(rows[0][2]) <= set("0123456789abcdef")
+                or not {"managed_credentials", "hosted_dispatch"} <= tables):
+            raise ValueError("Hosted project state mismatch")
+
+
+def database(path, *, authorization=None):
     target = path / "curator.sqlite"
-    os.close(os.open(target, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600))
-    db = sqlite3.connect(target, check_same_thread=False)
-    db.executescript(SCHEMA)
-    return db
+    existing = target.exists()
+    if target.is_symlink():
+        raise ValueError("Private ledger required")
+    if not existing:
+        os.close(os.open(target, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+    info = target.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077 or info.st_nlink != 1):
+        raise ValueError("Private ledger required")
+    # Recover a hot journal under the owner lock. Use the same non-creating
+    # connection to validate committed accounting before any schema seeding.
+    db = sqlite3.connect(target.absolute().as_uri() + "?mode=rw", uri=True, check_same_thread=False)
+    try:
+        if existing:
+            check_accounting(db, authorization)
+        db.executescript(SCHEMA)
+        return db
+    except BaseException:
+        db.close()
+        raise
 
 
 class Ledger:
@@ -110,12 +154,22 @@ class Ledger:
                 mode != "live" or limits != Limits(TRIAL_LIMIT, TRIAL_LIMIT))):
             raise ValueError("Managed trial requires exact live trial limits")
         self.managed_trial = managed_trial
-        existing_db = (path / "curator.sqlite").exists()
+        self.sponsored = isinstance(limits, Sponsored)
+        if self.sponsored and (mode != "live" or credentials is None or credentials.allow_byok
+                               or credentials.default_funding != "trial"):
+            raise ValueError("Managed hosted credentials required")
+        target = path / "curator.sqlite"
+        existing_db = target.exists()
         if credentials is None and (path / "credentials.vault").exists():
             raise ValueError("Credential-enabled state needs its configured vault")
-        if credentials is not None and credentials.path.exists() and not (path / "curator.sqlite").is_file():
+        if credentials is not None and credentials.path.exists() and not target.is_file():
             raise ValueError("Credential state requires persistent spend ledger")
-        self.db = database(path)
+        self.db = database(path, authorization=limits.authorization if self.sponsored else None)
+        if self.sponsored and not existing_db:
+            with self.db:
+                self.db.execute("CREATE TABLE sponsored_project (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                                "authorization TEXT NOT NULL, checkpoint TEXT NOT NULL)")
+                self.db.execute("INSERT INTO sponsored_project VALUES (1,?,?)", (limits.authorization,) * 2)
         if credentials is None and self.db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_credentials'").fetchone():
             self.db.close()
@@ -203,6 +257,10 @@ class Ledger:
         if self.limits is None:
             raise ValueError("No live budget")
         raw = self._raw_spent()
+        if self.sponsored:
+            checkpoint, = self.db.execute("SELECT checkpoint FROM sponsored_project WHERE singleton=1").fetchone()
+            return dict(authorization=self.limits.authorization, checkpoint=checkpoint, reservedOrSpentMicros=raw,
+                        meteringHold=self._metering_hold())
         return dict(totalCents=self.limits.total, reservedOrSpentMicros=raw,
                     meteringHold=self._metering_hold(), overCap=raw > self.limits.total * CENT)
 
@@ -242,6 +300,8 @@ class Ledger:
         return self.db.execute("SELECT admitted,turns FROM trial_admission WHERE singleton=1").fetchone()
 
     def _funded(self, job):
+        if self.sponsored:
+            return self.hosted_dispatch and not self._metering_hold()
         if self.managed_trial and self._trial_state()[1] >= TRIAL_TURNS:
             return False
         return self.limits is None or min(self._remaining(), self.limits.job * CENT
@@ -252,7 +312,7 @@ class Ledger:
             return False
         if self.managed_trial and self._trial_state()[1] >= TRIAL_TURNS:
             return True
-        if self._metering_hold():
+        if self.sponsored or self._metering_hold():
             return True
         # Another job's in-flight reservation may be refunded. Never erase this
         # review's plan until that debit is final. Exclude our own previous
@@ -294,6 +354,9 @@ class Ledger:
             self.db.execute("UPDATE spend SET micros=micros+?", (delta,))
             if job is not None:
                 job.work["micros"] += delta
+        # An ambiguous sponsored turn is never retried or treated as settled.
+        if self.sponsored and charge is None:
+            anomaly = True
         if anomaly:
             self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
         return anomaly
@@ -312,7 +375,8 @@ class Ledger:
             if job.view["status"] in ("waiting", "failed", "cancelled"):
                 job.discard_media()
                 job.work.update(plan=[], todo=[], instruction="", targets=None, strict=False, reassessment=None)
-                job.status("partial", "Review budget exhausted. Check the host limits. Verified picks are saved.")
+                job.status("partial", "AI paused. Verified picks are saved." if self.sponsored else
+                           "Review budget exhausted. Check the host limits. Verified picks are saved.")
             job.view.update(newWorkAllowed=False, retryAllowed=False, resumeAllowed=False)
         job.sync(self.clock())
         self.db.execute(
@@ -336,6 +400,8 @@ class Ledger:
                     job.interrupt("failed", "Temporary evidence expired. Retry to request it again.")
                 elif restart and job.view["status"] == "reviewing":
                     # We cannot know whether a prior provider request was received.
+                    if self.sponsored:
+                        self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
                     job.fail()
                 elif (restart and job.view["status"] in ("failed", "cancelled")
                       and not job.can_attempt()):
@@ -395,12 +461,14 @@ class Ledger:
                             ((*key, req["id"], i, data) for i, data in enumerate(parts)))
         job.accepted(req, length, self.clock(), body.get("timesMs"))
 
-    def request(self, owner, operation, job_id, body, *, consent=None):
+    def request(self, owner, operation, job_id, body, *, consent=None, dispatch=None):
         self.sweep()
         with self.lock, self.db:
             self.authorize(owner)
             if operation == "budget":
                 require(self.limits is not None, 404)
+                if self.sponsored:
+                    return dict(policy=self.limits.consent, available=self._funded(None))
                 remaining = self._remaining()
                 if self.managed_trial:
                     admitted, turns = self._trial_state()
@@ -438,6 +506,14 @@ class Ledger:
                 action == "audio" and body.get("enabled") is False)
             if self.mode == "live" and operation in ("create", "evidence", "action") and not safe:
                 require(self.limits is not None and consent == self.limits.consent, 403)
+                if self.sponsored:
+                    # Advance even on a zero-cost operation. This transaction also
+                    # commits its job and any reservation, or rolls all three back.
+                    require(dispatch is not None, 403)
+                    previous, checkpoint = dispatch
+                    require(self.db.execute("UPDATE sponsored_project SET checkpoint=? "
+                                            "WHERE singleton=1 AND checkpoint=?",
+                                            (checkpoint, previous)).rowcount == 1, 503)
                 if self.credentials is not None:
                     require(self.credentials.status()["ready"], 403)
             if operation == "create":
@@ -534,6 +610,8 @@ class Ledger:
                 self._settle(None, result, anomaly)
                 return
             if unavailable:
+                if self.sponsored:
+                    self._settle(job, None)
                 job.work["current"] = None
                 job.gap("OpenAI rejected GPT-6 Luna Medium or its settings. Check server access.")
             else:

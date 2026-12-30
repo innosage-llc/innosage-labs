@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from .protocol import MAX_BODY, Error, decode_body, fields, require
-from .storage import Ledger, Limits, database, digest, private_state
+from .storage import Ledger, Limits, Sponsored, database, digest, private_state
 
 PROVIDERS = {"fixture": "Offline replay", "live": "OpenAI"}
 HOSTS = [ipaddress.ip_network(n) for n in
@@ -112,7 +112,7 @@ class Service(socketserver.ThreadingTCPServer):
                 self.network.subnet_of(net) for net in HOSTS)):
             raise ValueError("invalid private subnet")
         if credentials is not None:
-            if mode != "live" or not isinstance(limits, Limits) or reviewer is not None:
+            if mode != "live" or not isinstance(limits, (Limits, Sponsored)) or reviewer is not None:
                 raise ValueError("Credential manager requires live limits and exclusive reviewer")
             if Path(state).absolute() != credentials.state:
                 raise ValueError("Credential state must match worker state")
@@ -136,6 +136,13 @@ class Service(socketserver.ThreadingTCPServer):
         self.state = state.resolve()
         try:
             self.resources.enter_context(private_state(state))
+            if isinstance(limits, Sponsored):
+                # Initial provisioning owns an empty directory. Never rebuild
+                # lost accounting under a previously pinned worker identity.
+                present = {entry.name for entry in state.iterdir()} - {"owner.lock"}
+                required = {"identity.pem", "curator.sqlite", "credentials.vault"}
+                if present and not required <= present:
+                    raise ValueError("Incomplete sponsored worker state")
             if credentials is not None:
                 credentials.reload()
             # A bad first bind must not pin state to an unusable address.
@@ -317,6 +324,11 @@ class Handler(BaseHTTPRequestHandler):
         }.get((self.command, self.path))
         if service_operation:
             return ledger.request(owner, service_operation, None, self._body())
+        dispatch = None
+        if ledger.sponsored and "X-Curator-Dispatch" in self.headers:
+            values = self.headers.get_all("X-Curator-Dispatch")
+            require(len(values) == 1 and re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", values[0]), 403)
+            dispatch = values[0].split(":")
         current = self.path.startswith("/v2/")
         require(not current or self.server.mode == "live", 404)
         proofs = self.headers.get_all("X-Curator-Consent", [])
@@ -332,14 +344,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "DELETE" and self.path == "/v1/device":
             return ledger.request(owner, "revoke", None, self._body())
         if self.command == "POST" and self.path in ("/v1/jobs", "/v2/jobs"):
-            return ledger.request(owner, "create", None, self._body(), consent=consent)
+            return ledger.request(owner, "create", None, self._body(), consent=consent, dispatch=dispatch)
         match = re.fullmatch(r"/v[12]/jobs/([0-9a-fA-F-]{36})(?:/(action|evidence|export))?", self.path)
         require(match, 404)
         operation = {("GET", None): "get", ("GET", "export"): "export", ("DELETE", None): "delete",
                      ("POST", "evidence"): "evidence", ("POST", "action"): "action"}.get(
                          (self.command, match[2]))
         require(operation, 404)
-        return ledger.request(owner, operation, match[1], self._body(), consent=consent)
+        return ledger.request(owner, operation, match[1], self._body(), consent=consent, dispatch=dispatch)
 
     def handle_api(self):
         try:

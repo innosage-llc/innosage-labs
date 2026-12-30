@@ -277,18 +277,29 @@ struct ReviewScreen: View {
         .safeAreaInset(edge: .bottom) {
             if let job = review.job, !job.decisions.isEmpty {
                 HStack {
-                    Button("Curate", systemImage: "rectangle.grid.2x2") { library = false }
-                        .frame(minHeight: 44).accessibilityIdentifier("curate")
-                    Spacer(minLength: 8)
+                    if library || !size.isAccessibilitySize {
+                        Button { library = false } label: {
+                            if size.isAccessibilitySize {
+                                Image(systemName: "chevron.left").accessibilityLabel("Back to review")
+                            } else {
+                                Label("Curate", systemImage: "rectangle.grid.2x2")
+                            }
+                        }
+                        .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("curate")
+                        Spacer(minLength: 8)
+                    }
                     if library {
-                        Button(selection.isEmpty ? "Export all \(job.picks.count)" : "Export \(selection.count) selected") {
-                            output()
-                        }.buttonStyle(.borderedProminent).foregroundStyle(Color.curatorLabel)
+                        let title = selection.isEmpty ? "Export all \(job.picks.count)" : "Export \(selection.count) selected"
+                        Button(size.isAccessibilitySize ? "Export" : title) { output() }
+                            .buttonStyle(.borderedProminent).foregroundStyle(Color.curatorLabel)
                             .disabled(app.busy)
+                            .accessibilityLabel(title)
                             .accessibilityIdentifier("exportSelection")
                     } else {
-                        Button("Curated library · \(job.picks.count)") { library = true }
+                        let title = "Curated library · \(job.picks.count)"
+                        Button(size.isAccessibilitySize ? "View picks" : title) { library = true }
                             .buttonStyle(.borderedProminent).foregroundStyle(Color.curatorLabel)
+                            .accessibilityLabel(size.isAccessibilitySize ? "View picks · \(job.picks.count)" : title)
                             .accessibilityIdentifier("curated")
                     }
                 }
@@ -357,9 +368,10 @@ struct ReviewScreen: View {
                 job.status == .partial ? "Needs review" : pending ? "Review detail requests" :
                 job.status == .waiting ? (app.busy && !review.withdrawalPending ? "Preparing previews" : "Transfer paused") :
                 job.status == .reviewing ? "Analyzing" : job.status.rawValue.capitalized
-            HStack {
+            let heading = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+            heading {
                 Text(title).font(.headline).accessibilityIdentifier(job.status.rawValue)
-                Spacer()
+                if !size.isAccessibilitySize { Spacer() }
                 Text("\(job.reviewed) / \(job.assets.count)").font(.subheadline.weight(.semibold))
                     .monospacedDigit().foregroundStyle(Color.curator)
             }
@@ -493,7 +505,7 @@ struct ReviewScreen: View {
             .font(.subheadline).monospacedDigit()
         Text("Estimated cost · \(job.usage.usd.formatted(.currency(code: "USD").precision(.fractionLength(2...6))))")
         if app.connection?.endpoint.hosted == true {
-            Text("InnoSage trial estimate, not a provider invoice.").font(.footnote)
+            Text("InnoSage covers this estimate.").font(.footnote)
         }
         AudioPermission(mode: job.mode, allowed: Binding(get: { review.approvedAudio }, set: { enabled in
             if enabled { enabling = true } else { app.act(Action(action: "audio", enabled: false)) }
