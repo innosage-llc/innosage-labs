@@ -34,23 +34,21 @@ def fields(proof, now=None):
 
 def app_origin(info, approved):
     actual = info.get("PhotoCuratorHostedOrigin", "")
-    require((actual == "" and "hostedOrigin" not in approved)
-            or (actual == approved.get("hostedOrigin") == ORIGIN), "hosted app origin")
+    internal = info.get("PhotoCuratorInternal", "")
+    require((actual == "" and internal == "" and "hostedOrigin" not in approved)
+            or (actual == approved.get("hostedOrigin") == ORIGIN and internal == "YES"), "hosted app origin")
 
 
-def inventory_slots(observed, binding):
+def inventory_slots(observed, binding, policy):
     require(observed["authority"] == HOST and observed["workerBindingSHA256"] == binding
             and type(observed["observedAt"]) is int and type(observed["slots"]) is dict and observed["slots"].keys() == SLOTS,
             "hosted gateway slot inventory")
-    invite_ids = {}
-    for slot, row in observed["slots"].items():
-        require(row.keys() == {"inviteSHA256", "consumed", "expires", "hasRecordedRouteToken"}
-                and type(row["expires"]) is int and re.fullmatch(r"[a-f0-9]{64}", row["inviteSHA256"])
-                and type(row["consumed"]) is type(row["hasRecordedRouteToken"]) is bool
-                and row["consumed"] is row["hasRecordedRouteToken"] is False, "hosted invite already or ambiguously issued")
-        invite_ids[slot] = (row["inviteSHA256"], row["expires"])
-    require(len({row[0] for row in invite_ids.values()}) == 3, "duplicate hosted invite")
-    return invite_ids
+    require(observed.get("appAttest") == policy, "installation verification policy")
+    for row in observed["slots"].values():
+        require(row.keys() == {"consumed", "expires", "hasRecordedRouteToken"}
+                and type(row["expires"]) is int and row["consumed"] is False
+                and row["hasRecordedRouteToken"] is False, "unexpected installation before release")
+    return observed["slots"]
 
 
 def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, current_bytes,
@@ -84,9 +82,8 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
             and re.fullmatch(r"testers-[A-Za-z0-9_-]{6,64}", d["gatewayInstance"])
             and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", s["gatewayInstance"])
             and d["gatewayInstance"] != s["gatewayInstance"]
-            and type(d["slotAccountIDs"]) is dict and d["slotAccountIDs"].keys() == SLOTS
-            and set(d["slotAccountIDs"].values()) == set(a["testerAccounts"]),
-            "exact approved hosted tester identity mapping")
+            and "slotAccountIDs" not in d and d.get("internalOnly") is True,
+            "installation-only application access and separate internal audience")
     for key in ("active", "reviewedMain", "tenantIsolationVerified", "tlsVerified",
                 "proxyPrivacyVerified", "linuxConfinementVerified", "workerNamespacePolicyVerified",
                 "ipEgressVerified", "providerStandardPricingVerified", "recoveryAndLimitsVerified",
@@ -107,14 +104,15 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
             and not (set(tester_policy["namespaceReceipts"].values()) | set(tester_policy["relayRefreshReceipts"].values())).intersection(
                 set(synthetic_policy["namespaceReceipts"].values()) | set(synthetic_policy["relayRefreshReceipts"].values())),
             "same reviewed network control mode with separate real cohort receipts")
-    original = inventory_slots(i, d["workerBindingSHA256"])
-    live = inventory_slots(current, d["workerBindingSHA256"])
+    policy = dict(appID=a["team"] + "." + a["bundle"], build=a["build"],
+                  internalDistributionSHA256=a["audienceApprovalSHA256"])
+    original = inventory_slots(i, d["workerBindingSHA256"], policy)
+    live = inventory_slots(current, d["workerBindingSHA256"], policy)
     require(original == live and i["observedAt"] <= current["observedAt"]
-            == instant(proof["hostedObservedAt"]).timestamp(), "changed hosted invitations or stale inventory bytes")
-    # The approved Apple action may begin up to 900 seconds after
-    # observation. Do not treat a nearly expired invite as deliverable.
-    require(all(expires > now.timestamp() + 900 for _, expires in live.values()),
-            "hosted invitation lacks a safe 15-minute delivery/action window")
+            == instant(proof["hostedObservedAt"]).timestamp(), "changed installation state or stale inventory")
+    expires = {row["expires"] for row in live.values()}
+    require(len(expires) == 1 and next(iter(expires)) > now.timestamp() + 900,
+            "project lacks a safe 15-minute action window")
     started, finished = s["probeStartedAt"], s["probeFinishedAt"]
     require(type(started) is type(finished) is int
             and 0 < started <= finished <= i["observedAt"] <= instant(proof["hostedObservedAt"]).timestamp()
@@ -129,9 +127,6 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
         from scripts.first_build import Hold
         raise Hold("original synthetic approval and deployment evidence") from error
     require(all(s[k] == v for k,v in context.items()), "actual synthetic receipt source binding")
-    synthetic_invites = {row["inviteSHA256"] for row in json.loads(paid_inventory)["slots"].values()}
-    require(not synthetic_invites.intersection(row[0] for row in live.values()),
-            "synthetic invitation reused for tester")
     require(s["status"] == "passed-transport-and-user-override" and s["mode"] == "live"
             and s["model"] == "gpt-6-luna" and s["effort"] == "medium"
             and type(s["reviewed"]) is int and s["reviewed"] == 6

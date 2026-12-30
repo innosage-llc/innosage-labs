@@ -1,7 +1,7 @@
 """Prepare private, role-specific files for one explicitly approved tester project.
 
 Offline only. The operator supplies paths, never a key in argv or the environment.
-Provisioning these files does not run the server, create invitations or enable egress.
+Provisioning these files does not run the server, enroll devices or enable egress.
 """
 import argparse
 import json
@@ -13,15 +13,16 @@ import time
 
 from cryptography.fernet import Fernet
 
+from backend.app_attest import AppAttest
 from backend.credentials import valid_key
 from backend.hosted import SLOTS, validate_project
 from backend.hosted_worker import bootstrap_digest, secret_file
 from backend.storage import Sponsored
 
 
-def prepare(roles, key_file, destination, *, project_cents, not_before, expires_at):
+def prepare(roles, key_file, destination, *, project_cents, not_before, expires_at, device_policy=None):
     project = dict(policy=Sponsored.consent, authorization=secrets.token_hex(32),
-                   projectCents=project_cents, notBefore=not_before, expiresAt=expires_at)
+                   appAttest=device_policy, projectCents=project_cents, notBefore=not_before, expiresAt=expires_at)
     validate_project(project)
     key = secret_file(key_file).decode("ascii").strip()
     if not valid_key(key) or not key.startswith("sk-proj-"):
@@ -40,6 +41,9 @@ def prepare(roles, key_file, destination, *, project_cents, not_before, expires_
                      notBefore=not_before, expiresAt=expires_at, slot=slot,
                      workerBinding=binding, projectKey=key)
         envelopes[slot] = Fernet(vault).encrypt(json.dumps(lease).encode())
+    if device_policy is None:
+        raise ValueError("Missing approved internal distribution and device policy")
+    AppAttest(device_policy)
     destination.mkdir(mode=0o700)
     for slot, envelope in envelopes.items():
         folder = destination / ("worker-" + slot)
@@ -58,9 +62,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("roles", "key-file", "destination"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--device-policy", type=Path, required=True)
     parser.add_argument("--project-cents", type=int, required=True)
     parser.add_argument("--expires-at", type=int, required=True)
     try:
-        prepare(**vars(parser.parse_args()), not_before=int(time.time()))
+        options = vars(parser.parse_args())
+        options["device_policy"] = json.loads(secret_file(options["device_policy"]))
+        prepare(**options, not_before=int(time.time()))
     except Exception:
         sys.exit("Project setup held. Check the private references, authority and fresh destination.")

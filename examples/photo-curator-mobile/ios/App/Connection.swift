@@ -28,16 +28,6 @@ struct Connection: Codable {
         return paired
     }
 
-    static func claim(_ input: String) async throws -> Connection {
-        guard let origin = Endpoint.hostedOrigin else { throw Failure.unsafe }
-        let endpoint = Endpoint(origin: origin, pin: "", mode: .live)
-        let response = try Wire.decode(Paired.self, await API(endpoint: endpoint).send(
-            "/v3/invite/claim", method: "POST", body: Invite(code: try Endpoint.inviteCode(input))))
-        guard response.mode == .live, response.provider == "OpenAI", Wire.base64URL43(response.token)
-        else { throw Failure.unsafe }
-        return Connection(endpoint: endpoint, token: response.token, scope: UUID())
-    }
-
     var api: API { API(endpoint: endpoint, token: token) }
 }
 
@@ -119,7 +109,7 @@ struct API {
         var base = try endpoint.checkedURL()
         var pin = endpoint.pin
         #if DEBUG && targetEnvironment(simulator)
-        if endpoint.hosted && (Fixture.hosted || Fixture.isProvisioned) {
+        if endpoint.hosted {
             guard Fixture.hosted else { throw Failure.unsafe }
             // The fixture cannot fall through to the public host, even with a missing or bad pin.
             let bytes = try Data(contentsOf: Fixture.root.appending(path: "hosted.json"))
@@ -130,7 +120,7 @@ struct API {
             pin = loop.pin
         }
         #endif
-        let v3 = ["/v3/invite/claim", "/v3/service", "/v3/credentials", "/v3/funding"]
+        let v3 = [DeviceAccess.challengePath, DeviceAccess.registerPath, DeviceAccess.reconcilePath, "/v3/service", "/v3/credentials", "/v3/funding"]
         guard path.hasPrefix("/v1/") || path.hasPrefix("/v2/") || v3.contains(path), !path.contains(".."), !path.contains("//"),
               let url = URL(string: base.absoluteString + path), url.host == base.host, url.port == base.port,
               url.query == nil, url.fragment == nil else { throw Failure.unsafe }
@@ -149,6 +139,14 @@ struct API {
             guard data.count <= 5 * 1024 * 1024 else { throw Failure.http(413) }
             request.httpBody = data
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if endpoint.hosted {
+            if let token {
+                request = try await DeviceAccess.signed(request, key: token, path: path, endpoint: endpoint)
+            } else {
+                guard method == "POST", [DeviceAccess.challengePath, DeviceAccess.registerPath, DeviceAccess.reconcilePath].contains(path)
+                else { throw Failure.unsafe }
+            }
         }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil

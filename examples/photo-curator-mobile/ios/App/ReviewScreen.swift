@@ -261,10 +261,10 @@ struct ReviewScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let job = review.job {
-                Button("Sound & transfer", systemImage: review.approvedAudio ? "speaker.wave.2" : "speaker.slash") {
+                Button(Endpoint.internalBuild ? "Transfer details" : "Sound & transfer", systemImage: Endpoint.internalBuild ? "info.circle" : review.approvedAudio ? "speaker.wave.2" : "speaker.slash") {
                     showAudit = true
                 }.accessibilityIdentifier("sound")
-                if review.canReassess {
+                if !Endpoint.internalBuild && review.canReassess {
                     Button("Feedback", systemImage: "text.bubble") { app.sheet = .reassess }
                         .disabled(app.busy).accessibilityIdentifier("reassess")
                 }
@@ -322,7 +322,7 @@ struct ReviewScreen: View {
                         if let job = review.job { audit(job) }
                     }.padding()
                 }
-                .navigationTitle("Sound & transfer")
+                .navigationTitle(Endpoint.internalBuild ? "Transfer details" : "Sound & transfer")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     Button("Done") { showAudit = false }.accessibilityIdentifier("closeSound")
@@ -393,7 +393,10 @@ struct ReviewScreen: View {
                     }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
                     let videos = job.decisions.filter { review.catalog[$0.id]?.asset.kind == .video }.count
-                    Text("\(job.reviewed - videos) photos · \(videos) videos · \(Set(job.decisions.map(\.event)).count) events")
+                    let others = job.decisions.count - job.picks.count
+                    let alternatives = others == 1 ? "1 alternative" : "\(others) alternatives"
+                    Text(Endpoint.internalBuild ? "\(job.picks.count) picked · \(alternatives)" :
+                         "\(job.reviewed - videos) photos · \(videos) videos · \(Set(job.decisions.map(\.event)).count) events")
                         .font(.subheadline.weight(.medium)).foregroundStyle(Color.curator)
                 }.frame(minHeight: 44).accessibilityIdentifier("verification")
             }
@@ -507,13 +510,15 @@ struct ReviewScreen: View {
         if app.connection?.endpoint.hosted == true {
             Text("InnoSage covers this estimate.").font(.footnote)
         }
-        AudioPermission(mode: job.mode, allowed: Binding(get: { review.approvedAudio }, set: { enabled in
-            if enabled { enabling = true } else { app.act(Action(action: "audio", enabled: false)) }
-        }), identifier: "audioConsent", recipient: app.connection?.endpoint.destination ?? "your server")
-        .disabled(review.withdrawalPending || (!review.approvedAudio && (app.busy || job.status == .reviewing)))
-        Text(review.withdrawalPending ? "Waiting for the server to confirm audio is off." :
-                "Turning audio off stops new requests. It can’t recall previously processed sound.")
-            .font(.footnote).foregroundStyle(Color.curatorSupportingText)
+        if !Endpoint.internalBuild {
+            AudioPermission(mode: job.mode, allowed: Binding(get: { review.approvedAudio }, set: { enabled in
+                if enabled { enabling = true } else { app.act(Action(action: "audio", enabled: false)) }
+            }), identifier: "audioConsent", recipient: app.connection?.endpoint.destination ?? "your server")
+            .disabled(review.withdrawalPending || (!review.approvedAudio && (app.busy || job.status == .reviewing)))
+            Text(review.withdrawalPending ? "Waiting for the server to confirm audio is off." :
+                    "Turning audio off stops new requests. It can’t recall previously processed sound.")
+                .font(.footnote).foregroundStyle(Color.curatorSupportingText)
+        }
         DisclosureGroup("Evidence sent · \(review.receipts.count)", isExpanded: $expanded) {
             ForEach(review.receipts.values.sorted(by: { $0.request.asset < $1.request.asset }),
                     id: \.request.id) { receipt in
@@ -567,7 +572,7 @@ struct DetailScreen: View {
                         if item.asset.kind != .photo { Play(item: item, pick: pick, key: "playDetail") }
                     }
                     if review.canCorrect {
-                        Button(pick.locked ? "Unlock choice" : "Lock choice",
+                        Button(pick.locked ? "Unlock choice" : Endpoint.internalBuild && pick.pick ? "Keep this pick" : "Lock choice",
                                systemImage: pick.locked ? "lock.open" : "lock") {
                             app.act(Action(action: pick.locked ? "unlock" : "lock", asset: pick.id))
                         }.disabled(app.busy).frame(minHeight: 44).accessibilityIdentifier("lockChoice")

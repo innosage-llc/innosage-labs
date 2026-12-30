@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import hmac
+import hashlib
 import ipaddress
 import json
 import os
@@ -285,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 budget -= len(chunk)
 
-    def _body(self):
+    def _body(self, expected_digest=None):
         lengths = self.headers.get_all("Content-Length", [])
         if self.command != "POST":
             require(not lengths or lengths == ["0"])
@@ -297,6 +298,8 @@ class Handler(BaseHTTPRequestHandler):
                 and self.headers.get_content_type() == "application/json")
         data = self.rfile.read(length)
         require(len(data) == length)
+        if expected_digest is not None:
+            require(hashlib.sha256(data).hexdigest() == expected_digest, 401)
         return decode_body(data)
 
     def _route(self):

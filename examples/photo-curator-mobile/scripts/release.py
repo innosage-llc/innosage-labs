@@ -141,11 +141,11 @@ def verify_icons(app, info, approved):
             for stem in primary["CFBundlePrimaryIcon"]["CFBundleIconFiles"]), "device icons")
 
 
-def verify_export(options, team, ipa, app, expected_digest):
+def verify_export(options, team, ipa, app, expected_digest, *, internal=False):
     """Check the exact local IPA and the app extracted from it, without uploading or signing."""
     wanted = {"method": "app-store-connect", "destination": "export", "teamID": team,
               "signingStyle": "automatic", "manageAppVersionAndBuildNumber": False,
-              "testFlightInternalTestingOnly": False, "uploadSymbols": True}
+              "testFlightInternalTestingOnly": internal, "uploadSymbols": True}
     require(all(type(options.get(k)) is type(v) and options[k] == v for k, v in wanted.items())
             and not ({"signingCertificate", "provisioningProfiles"} & options.keys()), "export options")
     require(not app.is_symlink() and app.is_dir() and app.suffix == ".app"
@@ -200,6 +200,11 @@ def inspect_app(app, values, artwork):
             and not profile.get("ProvisionsAllDevices"), "distribution profile")
     allowed = {"application-identifier", "com.apple.developer.team-identifier",
                "keychain-access-groups", "beta-reports-active", "get-task-allow"}
+    if "hostedOrigin" in values:
+        entitlement = "com.apple.developer.devicecheck.appattest-environment"
+        allowed.add(entitlement)
+        require(signed.get(entitlement) == "production"
+                and profile["Entitlements"].get(entitlement) == "production", "production App Attest")
     require(set(signed) <= allowed, "unexpected capability")
     for source in (signed, profile["Entitlements"]):
         require(source["application-identifier"] == team + "." + identifier
@@ -218,7 +223,8 @@ def inspect_app(app, values, artwork):
     require(privacy["NSPrivacyTracking"] is False and not privacy["NSPrivacyTrackingDomains"]
             and len(privacy["NSPrivacyCollectedDataTypes"]) >= 3, "privacy manifest")
     binary = (app / info["CFBundleExecutable"]).read_bytes()
-    require(not any(x in binary for x in (b"-weekend-fixture", b"Use simulator code", b"OPENAI_API_KEY",
+    require(not any(x in binary for x in (b"-weekend-fixture", b"-hosted-review-fixture", b"simulator-signing-fixture",
+                                           b"attestation-failure-once", b"/v3/invite/claim", b"Use simulator code", b"OPENAI_API_KEY",
                                            b"BEGIN PRIVATE KEY", b"sk-proj-")), "release isolation")
     require(not any(p.suffix.lower() in (".pem", ".p8", ".p12", ".env", ".sqlite", ".key")
                     or p.name in ("pair.json", ".env", "service.json") for p in app.rglob("*")), "resources")
@@ -310,7 +316,7 @@ def main():
             return
         require(args.app and args.ipa and args.export_options and args.artwork, "local Apple export and approved artwork")
         verify_export(plistlib.loads(args.export_options.read_bytes()), proof["approved"]["team"],
-                      args.ipa, args.app, proof["ipaSHA256"])
+                      args.ipa, args.app, proof["ipaSHA256"], internal="hostedOrigin" in proof["approved"])
         inspect_app(args.app, proof["approved"], args.artwork)
         print("Offline checks passed. Verify current Apple access and group membership in person.")
     except Hold as error:

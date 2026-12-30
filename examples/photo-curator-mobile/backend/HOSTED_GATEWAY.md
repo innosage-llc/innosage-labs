@@ -13,11 +13,11 @@ authorization. Do not run its production entry point until those gates pass.
   path and exclusivity gates in HOSTED_DEPLOYMENT.md. No request or response
   body, Authorization, invitation, network metadata or user media may be
   logged, cached, sent to telemetry, buffered persistently, or redirected.
-  Bound request size at 5 MiB (512 bytes for invite/funding, 4 KiB for keys);
+  Bound request size at 5 MiB (512 bytes for challenges and reconciliation, 33 KiB for registration);
   terminate unsupported/chunked requests safely. TLS must use ordinary trusted
   certificate verification on the iPhone. No browser origins/CORS.
 - Gateway is stateless with respect to media, jobs, and provider keys. It holds
-  a private route database with token and invite digests, project accounting,
+  a private route database with public installation keys, counters, token digests, project accounting,
   dispatch and continuity records, three fixed
   worker locations with unique public TLS certificate pins, and one unique
   bootstrap secret per worker. Its process must not mount tenant state
@@ -43,7 +43,7 @@ authorization. Do not run its production entry point until those gates pass.
   transmitting anything. Obtain certificate-only files from the approved
   worker operator, never the combined identity.pem (contains private key).
 - Gateway uses only /v1/v2 job, evidence, action, export, delete, revoke,
-  budget routes and /v3/invite/claim plus bounded authenticated
+  budget routes and the three [device proof endpoints](../contracts/HOSTED.md) plus bounded authenticated
   GET /v3/service. Both the gateway and worker reject /v3/credentials and
   /v3/funding before reading a body. Self-host settings are separate.
 
@@ -84,13 +84,23 @@ evidence and runtime state. Never put the key in argv, environment or logs.
 
     python -B -m scripts.prepare_hosted_project --roles PRIVATE_ROLE_INPUTS \
       --key-file PRIVATE_PROJECT_REFERENCE --destination FRESH_PRIVATE_OUTPUT \
+      --device-policy PRIVATE_DEVICE_POLICY \
       --project-cents APPROVED_PROJECT_CENTS --expires-at APPROVED_UNIX_EXPIRY
+
+The private policy JSON has exactly three strings. Set `appID` to the
+approved App ID prefix, a period and the bundle identifier. Verify the prefix
+against the actual signing identity. This release requires it to match the
+team. Set `build` to the exact CFBundleVersion and `internalDistributionSHA256`
+to the lowercase SHA-256 of the private manual internal audience decision
+used for [release verification](../RELEASE.md). Verify the actual Apple
+inventory separately. Never assign a worker to a person by inference from
+the key. Keep both policy and gateway state private and immutable.
 
 Both project parameters are required. The authorization lasts at most 24
 hours. Setup performs no provider check, registration, deployment or
 invitation. Provision each encrypted `worker-<slot>/trial` into only that role's
 read-only secret volume, with the matching distinct vault and bootstrap.
-The gateway gets only gateway/project with the project ceiling, validity and
+The gateway gets only gateway/project with the app policy, project ceiling, validity and
 shared authorization ID at its projectFile path. Never mount the source key
 or a worker vault into the gateway. Each role requires its normal private
 owner and modes. Removing or changing a worker envelope blocks later sends.
@@ -124,30 +134,36 @@ DER certificate digest), `certificate` (path of public leaf PEM),
 Locations, pins and bootstrap digests are bound persistently at init and
 must not be silently substituted or reused across slots.
 
-Init once with `python -m backend.hosted initialize --config ... --invites ...`.
-The private invites file maps slots a/b/c to exactly `digest` (SHA-256
-of a 43-character CSPRNG-generated base64url invite) and `expires` (UTC
-Unix seconds, max 24h). Approved operator generates/delivers each invite
-only to the intended tester separately. The real code never belongs in a
-repo or access log. An exact roster is confirmed externally. TestFlight
-membership is not proof of server account ownership.
+Initialize a fresh, separately authorized tester registry once with
+`python -m backend.hosted initialize --config PRIVATE_CONFIG`. The tester
+profile requires a project and refuses invitations. Only the separate
+synthetic profile takes `--invites`, with digest and expiry for each isolated
+synthetic slot. Never repurpose a prior profile, reset its state or activate
+a synthetic probe for a tester.
 
-A read-only `python -m backend.hosted inventory --config ...` receipt
-contains the actual UTC epoch-second `observedAt`, exact gateway worker
-binding digest and the three invitation digests/expiration/claim states.
-`hasRecordedRouteToken` indicates historical route issuance even after the
-worker has revoked its device; it must never stand in for live authentication.
-Preserve original private bytes for every release gate. A re-labeled prior
-inventory is not a new observation; verify the deployed gateway identity
-separately.
+The private `inventory` command reads the worker binding digest, app policy,
+UTC observation time and each slot's project expiry, consumption and historical
+route state. Preserve original bytes. A recorded route does not prove current
+worker access. Reject any changed binding or occupied slot before first release.
 
-Start with `python -m backend.hosted serve --config ...` only after the
-entire network/credential gate is approved. Claim consumes the invite
-transactionally **before** making the worker call, and the worker consumes
-its one device slot before registering. A timeout/lost response can
-permanently consume a slot; no automatic retry/reissue, no fresh DB to
-recover. Operator must investigate and obtain a separate recovery decision.
-On restart the exact same immutable bindings/worker state are required.
+Run `serve` only after separate network and credential approvals. Preserve
+the exact signed request headers, raw body and path through the proxy and
+bound anonymous bootstrap requests at ingress. Never log these inputs.
+On loss of a registration response, reconciliation reports whether the same
+installation was recorded and invalidates late submissions. It cannot
+reactivate an installation, issue an access credential or grant a budget.
+One verified installation consumes one isolated worker. A fresh assertion
+can finish that worker's activation after an interrupted reply. Three
+installations are supported. A reinstall, lost key or revoked worker cannot
+silently take over a slot, recover other reviews or replenish a budget.
+When full, hold further enrollment and review recovery with the owner.
+
+After explicit revocation authority, stop only the dedicated gateway, confirm
+the private binding and use `python -m backend.hosted revoke-installation
+--config PRIVATE_CONFIG --slot SLOT` with its worker available. The phone
+can revoke its own connection over signed DELETE. A failed deletion receipt
+leaves access held. Check worker state before reporting erasure. Preserve
+metering through all recovery, deletion and restart operations.
 
 A private operator aggregate is available via
 `python -m backend.hosted budget --config ...` with the gateway stopped
@@ -199,10 +215,10 @@ decision after checking the exact job and spend ledger, not automatic recovery.
 
 ## Verification
 
-`python -B -m unittest backend.test_hosted -v` runs local, synthetic HTTPS
+`python -B -m unittest backend.test_app_attest backend.test_sponsored backend.test_hosted -v` runs local, synthetic HTTPS
 workers and gateway on ephemeral loopback, using separately generated
 test identities and injected reviewers. It does not contact a provider.
-Tests check one-use concurrent invite/expiry, ambiguous failure, restart,
+Tests check production-format synthetic signatures, concurrent enrollment, replay, synthetic-only invitation expiry, ambiguous failure, restart,
 three same-ID jobs across tenant scopes, unauthorized routes and deletes,
 serialized uncertain reservations, cohort concurrency/cancel/overage and lost-response holds, persisted budget/revocation.
 Production process/container and TLS proxy policy, real device and paid

@@ -1,34 +1,77 @@
-# Private hosted beta and optional AI funding (M5)
+# Internal Photo Curator access
 
-This extends the [review contract](README.md), not a different curation engine.
-The beta is invitation-only for three designated internal testers. It is not
-a public signup or a production hosting claim. Actual provisioning, credentials,
-billing and TestFlight delivery remain independently approved steps.
+The [review contract](README.md) still applies. The internal app opens on
+photo selection, uses only its reviewed HTTPS origin and refuses redirects.
+Self-hosted builds retain their separate pairing and funding path.
 
-## Native setup
+## Silent installation verification
 
-The primary path is **Continue with InnoSage** on the first screen. Paste the
-one-time private code (or copy the exact reviewed HTTPS invite link); explicitly
-continue. The staging build must be configured with the reviewed HTTPS origin
-`https://photo-curator-staging.innosage.co:8443`. This is a proposed release setting,
-not evidence that DNS or hosting is available. Absent or incorrect build input
-leaves the hosted option unavailable. The site/account is not user-editable,
-requests use system TLS trust and refuse all redirects. No new Apple associated
-domain capability is implied; code paste is the initial beta path. A future
-universal link needs separate approved entitlement and site association.
-Unconfigured builds retain **Use my own server** with QR and pinned TLS.
-The reviewed hosted build opens directly to the invitation path. No silent migration, login sharing or redirection.
+[Apple’s validation steps](https://developer.apple.com/documentation/devicecheck/validating-apps-that-connect-to-your-server)
+and [WWDC26](https://developer.apple.com/videos/play/wwdc2026/201/) describe
+the signed launch category and bundle version extensions in iOS 27. Require
+a supported device, production App Attest, the approved App ID prefix and
+bundle, TestFlight category 2 and the exact approved CFBundleVersion on both
+attestation and assertion. Hold older devices, missing fields, conflicting
+values and any unrecognized representation. Confirm the exact field spelling
+and types on a real device before paid operation. Apple’s SDK supplies opaque
+objects. A client-reported OS version or receipt string cannot authorize access.
+The service verifies the pinned [Apple App Attestation root](https://www.apple.com/certificateauthority/private)
+chain, validity, nonce, RP ID, production AAGUID, credential and public key,
+then each signature and increasing counter. The opaque fraud receipt is
+neither an authorization signal nor sent for risk scoring.
 
-`POST /v3/invite/claim` sends JSON `{"code":"<43-character base64url invite>"}`;
-no bearer yet. The server atomically consumes one private expiring invite and
-returns exactly the existing paired shape `{"token":"…","mode":"live","provider":"OpenAI"}`;
-the token is an opaque 43-character base64url credential. Store it only in the
-existing device Keychain. A timeout/ambiguous claim is not automatically
-repeated; obtain operator help. TestFlight membership is not a backend account.
+Apple’s [structural example](https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide)
+contains credential data and an extension dictionary with flag byte 0x40,
+a four-byte little-endian category and a string version. The server accepts
+0x40 or the explicit credential-plus-extension flags 0xc0 only with both
+named, signed fields present. The published OS example itself is expired
+and ineligible. The assertion check is independent and requires the
+extension flag 0x80, integer `validationCategory` and string `bundleVersion`
+under the validation guide. Actual TestFlight assertions require physical
+verification. Keep access closed if the layout differs.
+
+App Attest verifies the installation. A person's group membership remains unknown. Separately
+verify an Internal Only build and the [approved manual group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
+Keep service and spend closed if the origin, build or audience cannot be bounded.
+
+1. Persist the public key ID and a local UUID in protected, backup-excluded
+   application support before sending anything. App Attest holds the private key.
+   Encode the 32-byte ID as unpadded base64url. POST `/v3/device/challenge`
+   with `key` to obtain a random 90-second, single-use `challenge` and a
+   `registered` boolean. Discard outstanding challenges on gateway restart.
+2. If unknown, POST `/v3/device/register` with `key`, `challenge` and
+   `attestation` (standard base64). The client data hash is SHA-256 over
+   ASCII lines `photo-curator-v1`, `register`, key, challenge with LF
+   separators and no final LF. Success returns only `registered: true`.
+   Persist the pending key and nonce before attesting. For
+   [serverUnavailable](https://developer.apple.com/documentation/devicecheck/dcerror-swift.struct/serverunavailable)
+   retry only with the same key and client data hash during that challenge’s
+   lifetime. Discard an expired, never-submitted attempt or a definitively
+   failed unregistered key per [Apple guidance](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity).
+   Before sending registration, persist the key, nonce and uncertain state.
+   On interruption or a lost reply, POST `/v3/device/reconcile` with that
+   `key` and `challenge`. This neither issues access nor performs analysis.
+   It serializes with registration, invalidates any late submission and
+   reports `registered` including revoked installations. Only a confirmed
+   negative permits starting over. An unavailable reconciliation preserves
+   the original state. Never rotate a registered key or free a consumed slot.
+3. Obtain a new challenge per service, budget, review, export, delete or
+   revoke request. Send the key ID as a Bearer alias, `X-Curator-Settings: 1`,
+   `X-Curator-Challenge`, `X-Curator-Body` (lowercase hex SHA-256 of exact
+   request bytes, empty for reads and deletes) and `X-Curator-Assertion`
+   (standard base64). The client hash uses the same line format with
+   `photo-curator-v1`, `request`, key, challenge, method, path, body digest,
+   and the exact consent header or empty final field. The alias alone grants
+   nothing. Verify before accepting media and check bytes before forwarding.
+4. Persist the counter before worker I/O. A private credential derived per
+   installation on the gateway stays between isolated roles. Activation is
+   idempotent only for that device. Deletion, revocation, restart, expiry
+   and failed registration cannot reallocate a consumed worker or reset spend.
+   Only the separately isolated synthetic profile can claim an invitation.
 
 ## Service and funding
 
-These routes require the exact paired device bearer over TLS.
+Use the signed requests above for the internal app and a paired bearer for self-hosting.
 
 | Endpoint | InnoSage hosted internal beta | Explicitly selected self-host |
 |---|---|---|

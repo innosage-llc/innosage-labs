@@ -1,4 +1,5 @@
 import AVFoundation
+import Photos
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -190,7 +191,21 @@ extension Media {
             var urls = [URL]()
             for (item, pick) in items {
                 try Task.checkCancellation()
-                if item.asset.kind != .video {
+                if item.asset.kind == .photo && item.fileURL == nil && Endpoint.internalBuild {
+                    // Share the local Photos resource byte for byte. Never undo
+                    // a user's edits by falling back to an unadjusted resource.
+                    let resources = PHAssetResource.assetResources(for: try item.localAsset())
+                    let adjusted = resources.contains { $0.type == .adjustmentData }
+                    let preferred = resources.first { $0.type == .fullSizePhoto }
+                    guard let resource = preferred ?? (adjusted ? nil : resources.first { $0.type == .photo }),
+                          let ext = UTType(resource.uniformTypeIdentifier)?.preferredFilenameExtension
+                    else { throw Failure.unavailable }
+                    let photo = directory.appending(path: item.id).appendingPathExtension(ext)
+                    let options = PHAssetResourceRequestOptions()
+                    options.isNetworkAccessAllowed = false
+                    try await PHAssetResourceManager.default().writeData(for: resource, toFile: photo, options: options)
+                    urls.append(photo)
+                } else if item.asset.kind != .video {
                     let data = try await still(item)
                     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                           let type = CGImageSourceGetType(source),

@@ -5,6 +5,8 @@ backend/**
 !backend/credentials.py
 !backend/comparison.py
 !backend/hosted.py
+!backend/app_attest.py
+!backend/apple_app_attest.pem
 !backend/hosted_deploy_runtime.py
 !backend/hosted_deployment.py
 !backend/test_hosted_deployment.py

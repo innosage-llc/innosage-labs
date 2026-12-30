@@ -28,8 +28,8 @@ HOSTED_ORIGIN = "https://photo-curator-staging.innosage.co:8443"
 HOSTED_CONTRACT_TESTS = frozenset(
     f"ContractTests/{name}()" for name in (
         "testHostedRedirectCannotForwardSecretOrMedia",
-        "testHostedInviteAndServiceContract",
-        "testSyntheticHostedClaimStatusBudgetAndConsent",
+        "testHostedProofAndServiceContract",
+        "testSyntheticHostedAccessStatusBudgetAndConsent",
         "testHosted503RetainsReviewAndReconcilesBeforeRetry",
         "testHosted503PreservesUnconfirmedEvidenceAndManualCancel",
         "testHostedDisconnectedAfterEvidencePostRequiresReconciliationAndFreshConsent",
@@ -326,10 +326,12 @@ def hosted_journey(scratch, evidence, fixture, suite, source, accessibility):
     # Read the expected original from the generator's output, outside the
     # simulator sandbox, before the app opens its own copy.
     original = (scratch.parent / "media" / "IMG_0002.jpg").read_bytes()
-    with hosted(folder, interrupt=True) as (endpoint, counts, registry, workers):
+    with hosted(folder, interrupt=True, unavailable_first=True) as (endpoint, counts, registry, workers):
         (fixture() / "hosted.json").write_text(json.dumps(endpoint))
+        failure = fixture() / "attestation-failure-once"
+        failure.touch()
         bundle, passed = suite("HostedReview", "-only-testing:WeekendJourney/JourneyTests/testHostedSelectionToShare")
-        if passed != 1 or counts != dict(claims=1, creates=1, uploads=2, interrupted=1, simulatedCalls=1,
+        if failure.exists() or passed != 1 or counts != dict(unavailable=1, claims=1, creates=1, uploads=2, interrupted=1, simulatedCalls=1,
                                          deletes=1, revokes=1, replacements=1):
             raise GateError("Hosted review must reconcile without a duplicate charge")
         ledger = workers["a"].ledger
@@ -341,10 +343,14 @@ def hosted_journey(scratch, evidence, fixture, suite, source, accessibility):
             raise GateError("Missing simulated project settlement")
         receipt_path = fixture() / "hosted-share.json"
         shared = json.loads(receipt_path.read_bytes())
+        if shared and isinstance(shared, list):
+            (evidence / "share-check.json").write_text(json.dumps(dict(
+                expected=hashlib.sha256(original).hexdigest(), actual=shared), indent=2) + "\n")
         check_hosted_share(shared, original)
         receipt_path.unlink()
         (fixture() / "hosted.json").unlink()
-    screenshots(bundle, folder, evidence, ("28-invite", "29-selection", "30-permission", "31-interruption",
+    screenshots(bundle, folder, evidence, ("28-photos", "28a-system-permission", "28b-grid", "28c-first-selection",
+                                           "29-selection", "30-permission", "31-interruption",
                                            "32-result", "33-compare", "34-reopened", "35-share"))
     attachments = folder / "attachments"
     times, = [json.loads((attachments / item["exportedFileName"]).read_bytes())
@@ -354,8 +360,8 @@ def hosted_journey(scratch, evidence, fixture, suite, source, accessibility):
             or not all(type(t) is int and t > 0 for t in times.values())):
         raise GateError("Missing hosted timings")
     if source != hosted_source():
-        raise GateError("Hosted source changed during verification")
-    receipt = dict(counts, **times, **source, maximumText=accessibility, provider="simulated", transport="pinned loopback TLS",
+        raise GateError("Gate stopped. Hosted source changed during verification")
+    receipt = dict(counts, unregisteredKeyRecovery="selection retained", firstRunPhotos="system permission", proof="simulator signature", **times, **source, maximumText=accessibility, provider="simulated", transport="pinned loopback TLS",
                    selection=2, personalKeys=0, share="visible system actions, no destination",
                    sharedFixtures=shared, serverData="erased")
     (evidence / "hosted.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -430,17 +436,19 @@ def tests(args, size, scratch, evidence, dd):
                 input("Tap Use simulator code, pair, and curate Sunny Park. Press Return here to finish. ")
             return
 
-        run(*SIM, "privacy", udid, "grant", "photos", BUNDLE)
-
         hosted_count = 0
         if args.hosted_configured and not args.unit_only:
             if args.hosted_accessibility:
                 run(*SIM, "ui", udid, "content_size", "accessibility-extra-extra-extra-large")
                 run(*SIM, "ui", udid, "appearance", "dark")
                 run(*SIM, "ui", udid, "increase_contrast", "enabled")
+            for name, source in (("Curator-B.jpg", "IMG_0002.jpg"), ("Curator-A.jpg", "IMG_0001.jpg")):
+                shutil.copyfile(scratch.parent / "media" / source, scratch / name)
+                run(*SIM, "addmedia", udid, scratch / name)
             hosted_count = hosted_journey(scratch, evidence, fixture, suite, args.source, args.hosted_accessibility)
             if args.hosted_journey_only:
                 return
+        run(*SIM, "privacy", udid, "grant", "photos", BUNDLE)
         native = scratch / "native"
         native.mkdir()
         focus = scratch / "focus"
@@ -521,7 +529,7 @@ def main():
     parser.add_argument("--case", choices=("small", "scale"), default="small")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--unit-only", action="store_true", help="Run native XCTest including the private fixture server")
-    mode.add_argument("--hosted-journey-only", action="store_true", help="Run only the offline invite-to-share walkthrough")
+    mode.add_argument("--hosted-journey-only", action="store_true", help="Run only the offline selection-to-share walkthrough")
     mode.add_argument("--welcome-only", action="store_true", help="Build both app configurations and run only the offline welcome UI test")
     mode.add_argument("--demo", action="store_true", help="Interact with the synthetic fixture in Simulator")
     parser.add_argument("--hosted-accessibility", action="store_true", help="Exercise the hosted journey with maximum text and increased contrast in dark mode")

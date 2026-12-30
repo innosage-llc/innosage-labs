@@ -161,6 +161,8 @@ class WeekendEntry(unittest.TestCase):
             return ""
         if "fixtures.weekend" in args:
             args[3].mkdir()
+            for name in ("IMG_0001.jpg", "IMG_0002.jpg"):
+                (args[3] / name).write_bytes(b"generated")
             (args[3] / "receipt.json").write_text(json.dumps(dict(destination="127.0.0.1", originals=0,
                 pinFailures=0, receivedBytes=1, postedBytes=1, reviewed=11, items=11, audioBytes=0)))
         elif args[:2] == ("xcrun", "xcresulttool"):
@@ -170,8 +172,8 @@ class WeekendEntry(unittest.TestCase):
                 self.contract_queries.append(suite_name)
                 names = (
                     "testHostedRedirectCannotForwardSecretOrMedia",
-                    "testHostedInviteAndServiceContract",
-                    "testSyntheticHostedClaimStatusBudgetAndConsent",
+                    "testHostedProofAndServiceContract",
+                    "testSyntheticHostedAccessStatusBudgetAndConsent",
                     "testHosted503RetainsReviewAndReconcilesBeforeRetry",
                     "testHosted503PreservesUnconfirmedEvidenceAndManualCancel",
                     "testHostedDisconnectedAfterEvidencePostRequiresReconciliationAndFreshConsent",

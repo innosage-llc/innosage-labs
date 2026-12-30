@@ -148,7 +148,7 @@ class FirstBuild(unittest.TestCase):
             keys = ["team","app","bundle","group","tester","testerAccounts","firstBuildOrderApproved"]
             decision = {k: approved[k] for k in keys}
             decision.update(source="synthetic decision example", automaticDistribution=False,
-                            externalTesting=False, standardAppStoreConnect=True)
+                            externalTesting=False, standardAppStoreConnect=True, testFlightInternalTestingOnly=True)
             consent = save("decision", decision); receipt = save("receipt", {"synthetic": True})
             result = {k: approved[k] for k in ("team","app","bundle","version","build")}
             result.update(accepted=True, receiptSHA256=sha(receipt), ipaSHA256=rows[0]["ipaSHA256"],
@@ -158,6 +158,7 @@ class FirstBuild(unittest.TestCase):
             upload_record = save("upload-result", result)
             opts = root/"options"; opts.write_bytes(plistlib.dumps({}))
             _, hosted_deployment, hosted_inventory, hosted_live, paid_originals = hosted_candidate(ROSTER,NOW)
+            hosted_inventory["appAttest"]["internalDistributionSHA256"] = sha(consent)
             hosted_files = [save("hosted-deployment", hosted_deployment),
                             save("hosted-inventory", hosted_inventory),
                             save("hosted-live", hosted_live)]

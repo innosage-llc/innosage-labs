@@ -11,7 +11,7 @@ The development example defaults to manual signing, no team and a development id
 
 ## Archive and inspect
 
-Create a dedicated, private release configuration outside Git for the Release build. Set the approved `DEVELOPMENT_TEAM`, `PRODUCT_BUNDLE_IDENTIFIER`, `INFOPLIST_KEY_CFBundleDisplayName`, `CURRENT_PROJECT_VERSION`, `MARKETING_VERSION`, `ASSETCATALOG_COMPILER_APPICON_NAME`, and `CODE_SIGN_STYLE=Automatic` with the existing Apple Development identity. Leave distribution identity and profile specifier unset. Keep the fixture scheme and default settings unchanged. Never pass API credentials or a blanket provisioning update flag. If Xcode requests registration, new signing authority, new device access or unapproved profile creation, stop. The archive can be development-signed: it is not the distribution product.
+Create a dedicated, private release configuration outside Git for the Release build. For the internal app include [Internal.xcconfig](ios/Internal.xcconfig), verify the production App Attest entitlement and match the approved release identity and capability. An unsigned compile grants no registration or signing authority. Set the approved `DEVELOPMENT_TEAM`, `PRODUCT_BUNDLE_IDENTIFIER`, `INFOPLIST_KEY_CFBundleDisplayName`, `CURRENT_PROJECT_VERSION`, `MARKETING_VERSION`, `ASSETCATALOG_COMPILER_APPICON_NAME`, and `CODE_SIGN_STYLE=Automatic` with the existing Apple Development identity. Leave distribution identity and profile specifier unset. Keep the fixture scheme and default settings unchanged. Never pass API credentials or a blanket provisioning update flag. If Xcode requests registration, new signing authority, new device access or unapproved profile creation, stop. The archive can be development-signed: it is not the distribution product.
 
 ```sh
 xcodebuild -project ios/Weekend.xcodeproj -scheme Weekend -configuration Release \
@@ -20,7 +20,7 @@ xcodebuild -project ios/Weekend.xcodeproj -scheme Weekend -configuration Release
   -archivePath "$PRIVATE_ARCHIVE" archive
 ```
 
-Use a managed foreground build job when available. Keep the archive and result bundle on durable private storage. In Xcode Organizer use the authorized team's existing [cloud-managed distribution](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/). Select standard App Store Connect distribution, export locally first, *not* Upload and *not* “TestFlight Internal Only”. Use automatic distribution signing and the exact team, not a manual certificate/profile. Export options must set `method=app-store-connect`, `destination=export`, `signingStyle=automatic`, `teamID`, `manageAppVersionAndBuildNumber=false`, `testFlightInternalTestingOnly=false` and `uploadSymbols=true`. Preserve the options actually used, export logs, approved public-certificate fingerprint and SHA-256 of the exact IPA in the private evidence. Automatic signing can provision new profiles or certificates; proceed only when identity, management and any profile side effects are within authorization. If the signing plan or whether new credentials are needed is ambiguous, stop instead of letting Xcode silently create them. Never fall back to ad hoc/enterprise export.
+Use a managed foreground build job when available. Keep the archive and result bundle on durable private storage. In Xcode Organizer use the authorized team's existing [cloud-managed distribution](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/). Choose TestFlight Internal Only for the hosted build and export locally first. Use automatic distribution signing and the exact team, not a manual certificate/profile. Export options must set `method=app-store-connect`, `destination=export`, `signingStyle=automatic`, `teamID`, `manageAppVersionAndBuildNumber=false`, `testFlightInternalTestingOnly=true` for hosted builds (false for the separate legacy self-hosted path) and `uploadSymbols=true`. Preserve the options actually used, export logs, approved public-certificate fingerprint and SHA-256 of the exact IPA in the private evidence. Automatic signing can provision new profiles or certificates; proceed only when identity, management and any profile side effects are within authorization. If the signing plan or whether new credentials are needed is ambiguous, stop instead of letting Xcode silently create them. Never fall back to ad hoc/enterprise export.
 
 Extract the local IPA into private storage and inspect that exported .app, not the development-signed app inside the archive. Compare the archive and export bundle identity, build number, executable UUID and privacy declarations; retain matching dSYMs. The offline checker verifies the exact IPA digest and every file in its app payload against the separately signed/inspected app, including the existing distribution certificate, production entitlements, embedded profile and compiled icon. No private key is extracted. Confirm export compliance with an authorized decision. No automatic legal attestation.
 
@@ -33,8 +33,7 @@ Extract the local IPA into private storage and inspect that exported .app, not t
 - Wait for processing, resolve any required compliance gate with the owner and assign only to the checked manual group. Recheck the actual build and eligible tester list. For `available`, require the observed existing build, testing state, eligibility, availableTo and assignedGroups. Run the same command with `available` instead of `upload`. Neither a receipt nor processing establishes tester access or physical installation.
 ### Hosted-first P0 is the only eligible beta for the current release
 
-The approved test is the real InnoSage-funded hosted service with an optional self-hosted
-route (including self-host BYOK), **not** the earlier replay-only build. The release command
+The approved internal test uses the InnoSage-funded hosted service. The release command
 now requires this evidence for upload, assignment, and availability. A
 development archive without the exact compiled
 `PhotoCuratorHostedOrigin=https://photo-curator-staging.innosage.co:8443` remains
@@ -42,12 +41,12 @@ useful for development, but cannot pass the TestFlight gate.
 
 - Keep the private, independently read-back deployment record for the exact
   reviewed main revision/container digest, tester gateway instance,
-  workerBindingSHA256, exact slot-to-approved-account mapping and all verified
+  workerBindingSHA256, internalOnly true, signed installation policy and all verified
   isolation, TLS, proxy privacy, Linux confinement, Standard provider pricing,
   recovery, and separation assertions. Require managedPolicy
   `openai-luna-medium-sponsored-1`, aggregateMeteringVerified true and exact
   networkControl.profile values `testers` and `synthetic-v2` respectively. See HOSTED_TRIAL.md; deploying,
-  issuing invites and running the one paid synthetic review still require
+  distributing a build and running the one paid synthetic review still require
   their actual separate owner decisions.
 - Pass the original exact tester gateway `backend.hosted inventory` bytes,
   the successful separate synthetic cohort receipt from
@@ -74,19 +73,13 @@ useful for development, but cannot pass the TestFlight gate.
   stage alongside each `--prior-proof`, in the same order. The checker
   reopens the original bytes at their historical observation times; each
   stage must contain a new inventory. Every current inventory must contain
-  precisely the three distinct original unclaimed invitations, each with
-  more than 15 minutes of validity remaining, through verified availability.
-  Deliver invites only afterwards to the exact approved recipients under
-  separate delivery authorization. `hasRecordedRouteToken` is historical
-  route issuance, not proof of live worker registration. If an invite lacks
-  sufficient validity, a claim is uncertain, a deployment changes, or a
-  synthetic probe fails: STOP and obtain a
-  separately reviewed recovery decision. Apple may process longer than the
-  invitations' 24-hour TTL; if this happens after upload, preserve the
-  already accepted build/receipts/state and hold assignment. Review a narrowly
-  authorized expiry-only invitation-recovery chain without resetting worker
-  spend or blindly uploading again. Never reuse any synthetic invitation or slot for a
-  real tester, or count a simulator run as physical validation.
+  three unused worker partitions with a common project expiry more than 15
+  minutes away, through verified availability. Match the appAttest policy to
+  the approved App ID, build and exact private audience approval digest.
+  Verify the separate Apple inventory instead of mapping slots to accounts.
+  Stop on expiry, changed scope, uncertain access or incomplete evidence.
+  Preserve state and the accepted build. Never refresh authority, reset spend,
+  reuse a synthetic partition or upload again without a new owner decision.
 - The upload and assignment action times must fall within 15 minutes of
   both fresh Apple and hosted inventory readbacks. Record original proofs
   and receipts; no substitutions or inferred claims. The checker validates
@@ -96,16 +89,16 @@ useful for development, but cannot pass the TestFlight gate.
 See the invented examples in tests/test_hosted_release.py and the chained
 first-build test. Do not copy the fixture values into real records.
 
-### First standard build for a named internal roster
+### First Internal Only build for a named roster
 
 Only use this route when the owner explicitly approved both the target app's exact existing tester account IDs and the order **upload → observe processed but unassigned → assign manually**. App management access is not tester eligibility. Do not infer an identity from a display name, grant account roles, include an external group, or share a backend credential. The checker is offline: it verifies what was recorded, not who signed in or what Apple actually displayed.
 
-1. Keep the actual owner's decision and a private JSON transcription (decision locator, team, app, bundle, tester, group, exact testerAccounts, firstBuildOrderApproved, automaticDistribution=false, externalTesting=false, standardAppStoreConnect=true). Bind the transcription's SHA-256 to both approved and observed release records. When enumerating all target-app groups/testers, assignments and public links, record the UTC observation time, build count, group ID and exact membership. For an unprovisioned default group, explicitly record null with defaultState=not-listed solely after a complete, accessible inventory; never assume this from an unavailable or clipped view. If the system group appears later, verify its live ID, zero members and automatic distribution off. If Apple creates an automatically distributing system group, even one with no visible members, hold before assignment; do not change it to get a pass. More groups, testers, builds, auto distribution in the chosen group, unknown state, or any unapproved recipient: **stop**, don't alter access to force a pass.
+1. Keep the actual owner's decision and a private JSON transcription (decision locator, team, app, bundle, tester, group, exact testerAccounts, firstBuildOrderApproved, automaticDistribution=false, externalTesting=false, standardAppStoreConnect=true, testFlightInternalTestingOnly=true). Bind the transcription's SHA-256 to both approved and observed release records. When enumerating all target-app groups/testers, assignments and public links, record the UTC observation time, build count, group ID and exact membership. For an unprovisioned default group, explicitly record null with defaultState=not-listed solely after a complete, accessible inventory; never assume this from an unavailable or clipped view. If the system group appears later, verify its live ID, zero members and automatic distribution off. If Apple creates an automatically distributing system group, even one with no visible members, hold before assignment; do not change it to get a pass. More groups, testers, builds, auto distribution in the chosen group, unknown state, or any unapproved recipient: **stop**, don't alter access to force a pass.
 2. The upload check requires this is the app's first build, no prior builds/assignments/recipients, a readback no more than 15 minutes old, and the accepted signed IPA. Supply the normal IPA/app/artwork/export arguments at *every* stage plus `--audience-approval "$DECISION"`. Preserve the exact private upload-stage proof bytes after the check. Only the approved signed IPA may be uploaded once; retain Apple's upload receipt.
 3. After Apple finishes processing, re-read the full audience *before assigning a build*. Run the new `assignment` phase with a new proof, `--prior-proof "$UPLOAD_PROOF"` and `--upload-receipt "$APPLE_RECEIPT" --upload-record "$UPLOAD_RECORD"`. The private upload record identifies the exact accepted IPA, team/app/bundle/version/build, original Apple receipt hash and actual upload start/acceptance times, checked against the just-observed *processed Apple build* and timeline. If the uploader did not supply the later Apple build ID, record null instead of inventing one; match the independently observed exact release tuple and the sole build. If the actual receipt does not establish acceptance or correlation is unclear, stop. This must show only that first build, a new observation, zero effective access/assignment, and an exact Apple build ID tied to the original receipt. A nonempty default group or preexisting effective access is a hold, not an invitation to remove people. No automatic assignment.
 4. After manual assignment, run `available` with fresh proof, both `--prior-proof "$UPLOAD_PROOF" --prior-proof "$ASSIGNMENT_PROOF"` and the same original receipt and upload record. Record the actual manual assignment start; neither upload nor assignment may start more than 15 minutes after its pre-action inventory. Check that exact processed build is eligible and available only to the authorized group and that every expected tester can access it. All private proof files must be restricted (e.g. 0600), in chronological order, referencing preceding files' exact SHA-256s. See [invented test data](tests/test_first_build.py) for field names and fail-closed cases. Availability is not installation; confirm separately on a real iPhone.
 
-- For rollback, stop further invites and obtain authority to expire the affected build in TestFlight. Removal from a group alone can leave existing installations usable. If needed, revoke server access and restore the prior compatible agent. Verify the selected earlier build and backend before resuming. Preserve evidence and report actual distribution, availability and device results separately.
+- For containment, stop further assignments and obtain authority to expire the affected build in TestFlight. Removal from a group alone can leave existing installations usable. If needed, revoke server access and restore the prior compatible agent. Verify the selected earlier build and backend before resuming. Preserve evidence and report actual distribution, availability and device results separately.
 
 ### Exact network-control provenance (both supported host modes)
 

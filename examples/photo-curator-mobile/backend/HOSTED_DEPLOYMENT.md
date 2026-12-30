@@ -2,7 +2,7 @@
 
 This is an executable offline plan, not an active deployment or evidence of
 cloud/firewall access. It preserves the existing worker, gateway, transport,
-ledger and invitation contracts. Never run against real infrastructure,
+ledger and [installation access contracts](../contracts/HOSTED.md). Never run against real infrastructure,
 initialize real secrets, or issue invites without separate exact approvals.
 
 ## Topology
@@ -91,7 +91,7 @@ and relay target records. Never attach it to #419, its 172.29 networks,
 requires a hold. Synthetic and real testers have disjoint Compose projects,
 subnets, loopback port, UIDs, directories and state, but share exactly the
 single reviewed staging hostname sequentially. They also
-require independently authorized distinct credentials/invite digests and
+require independently authorized distinct credentials and admission policies and
 separate funding/project account as required by trial approval. Never reuse
 synthetic ledger or identity secret for actual participants. Synthetic
 model-free verification can leave provider relays held. Actual synthetic
@@ -204,7 +204,7 @@ Under separate operational authority, independently read actual DNS, TLS,
 loaded site, private identity, listeners and effective forwarding, including
 wildcard binds. Quiesce the previous route and preserve held state and
 evidence. Require one serving cohort, verified image identity, disjoint pins and state, role
-mounts, verified namespace rules and fresh invite inventory. No redirects,
+mounts, verified namespace rules and fresh gateway inventory. No redirects,
 fallback, extra upstreams, public connector, payload logging or caching.
 After an authorized switch require fresh end-to-end readback through the
 exact site and private hop to that cohort only. Keep ingress disabled on
@@ -231,8 +231,8 @@ Generated artifact validation does not establish actual exclusivity.
    in its protected state before registry init. No automatic identity
    replacement. Actual secret/key creation and registry startup require
    separate approval. Initialize gateway registry once via network-none
-   invocation with protected invite digest file; retain exact state, never
-   fresh DB after ambiguous claim. Do not routinely mount invite digests.
+   invocation with the protected project policy for testers. Only synthetic
+   initialization takes invite digests. Preserve state after ambiguous replies.
 3. With scoped ingress disabled, start only exact Compose candidate:
    commands wait before any application or relay starts. Read each JSON
    challenge (service, random challenge, numeric network namespace inode).
@@ -277,7 +277,7 @@ Generated artifact validation does not establish actual exclusivity.
    or unproven checks.
 6. Preserve exact image digest, approved plan/config hashes, actual
    runtime/namespace identity + rule readbacks, clean synthetic evidence
-   and approved invite inventory. Only then enable separately approved
+   and approved gateway inventory. Only then enable separately approved
    exact HTTPS ingress route using the exclusive cohort switch below. Actual synthetic and distinct three-person
    trial and TestFlight remain separate gates in HOSTED_TRIAL.md.
 

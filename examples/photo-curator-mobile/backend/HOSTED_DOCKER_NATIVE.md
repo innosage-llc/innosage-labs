@@ -9,7 +9,7 @@ host network, privileged container or new VM-wide permission.
 The Docker-native plan is an explicit versioned conversion of the canonical
 native baseline. It preserves worker-specific private bridges, all worker/
 relay exact nft tuples, independent kernel default-drop and expiring provider
-set, SDK confinement, immutable image, tenant state, invitation and paid gates.
+set, SDK confinement, immutable image, tenant state, installation proof and paid gates.
 It never silently falls back to a weaker network policy. Docker internal
 bridges alone do not constrain all peer ports or the externally connected
 relay's destination. The only extra network authority is a narrowly scoped

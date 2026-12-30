@@ -44,8 +44,12 @@ same entry point for this example.
   development. It omits the native app and v2.1 regression gate.
 - Read `summary.json`, the five comparison JSON files, `desktop-health.json`
   and each `ios/<size>/` receipt, test count and walkthrough captures. Both
-  configured sizes must include hosted.json and eight hosted captures.
-  The hosted test waits for a loaded system action without sharing and
+  configured sizes must include hosted.json and eleven hosted captures.
+  The hosted test starts without Photos permission, grants it through the
+  system sheet and checks that both first-row choices are visible and
+  accessible without scrolling. It selects similar photos while verification runs and checks
+  Analyze, shortlist, comparison, swap and relaunch. It waits for a loaded
+  system share action without sending and
   checks the file handed to UIKit against the generated a002 JPEG by
   name, count and SHA-256. Only the simulator fixture records a digest. Check both the replay journey and the separate scripted AI decline, including disabled start, cancellation and revocation.
   Compare the revision with `git rev-parse HEAD`. Private Xcode result
@@ -72,7 +76,7 @@ same entry point for this example.
 | `python -B -m fixtures.trial` | Pinned HTTPS with non-loopback DNS and sockets denied in both Python peers. Counts accepted bytes independently, interrupts an upload, replaces a pick and restarts the server. Includes sound off, sound on and scale. |
 | `python -B -m backend.sdk_smoke` | Official SDK and private App Server, three actual JPEG previews and one requested detail, new thread, scripted Responses stream |
 | `python -B -m fixtures.codex_replay` | Phone-like HTTPS client, actual private SDK, scripted Responses endpoint, four review turns including a crop-capable detail request and a timed clip |
-| `python ios/verify.py --device compact --hosted-configured --hosted-journey-only --hosted-accessibility` | Full simulated invite, selection, interruption, correction, share verification and deletion at maximum text, dark appearance and increased contrast |
+| `python ios/verify.py --device compact --hosted-configured --hosted-journey-only --hosted-accessibility` | First Photos permission, simulated verification, selection, interruption, correction, share verification and deletion at maximum text, dark appearance and increased contrast |
 | `python ios/verify.py --device compact --case small` | Native Release build, Debug tests, generated Photos imports, paired touch journey, relaunch and share sheet on a disposable iPhone |
 | `python ios/verify.py --device large --case scale` | Same checks with 100 photos including the Live Photo and ten videos. Use fresh output paths as documented in the iOS guide. |
 

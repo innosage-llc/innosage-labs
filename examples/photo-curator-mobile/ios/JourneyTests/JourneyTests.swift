@@ -54,22 +54,16 @@ final class JourneyTests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        let hosted = app.buttons["hostedWelcome"]
-        reveal(hosted)
-        XCTAssertTrue(hosted.isEnabled)
-        hosted.tap()
-        let field = app.secureTextFields["inviteCode"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
-        field.tap()
-        field.typeText(String(repeating: "a", count: 42))
-        XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
-        field.typeText("a")
-        XCTAssertTrue(app.buttons["claimInvite"].isEnabled)
-        field.typeText("a")
-        XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
-        // Never transmit an invite in this UI-only configuration test.
-        app.buttons["Close"].tap()
+        let button = app.buttons["choosePhotos"]
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        XCTAssertTrue(button.isEnabled)
+        let unsupported = app.staticTexts["unsupportedDevice"]
+        XCTAssertTrue(unsupported.waitForExistence(timeout: 10))
+        XCTAssertTrue(unsupported.label.contains("iOS 27"))
+        XCTAssertFalse(app.buttons["retryAccess"].exists)
+        capture("unsupported-device")
+        XCTAssertFalse(app.buttons["analyze"].isEnabled)
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         XCTAssertFalse(app.buttons["scan"].exists)
         XCTAssertFalse(app.buttons["pastePairing"].exists)
     }
@@ -78,11 +72,7 @@ final class JourneyTests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        let hosted = app.buttons["hostedWelcome"]
-        reveal(hosted)
-        XCTAssertFalse(hosted.isEnabled)
-        XCTAssertTrue(app.staticTexts["Private beta is not configured in this build."].exists)
-        XCTAssertFalse(app.buttons["claimInvite"].exists)
+        XCTAssertFalse(app.buttons["choosePhotos"].exists)
         reveal(app.buttons["scan"])
         XCTAssertTrue(app.buttons["scan"].isEnabled)
     }
@@ -91,22 +81,12 @@ final class JourneyTests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        if app.buttons["hostedWelcome"].isEnabled {
-            reveal(app.buttons["hostedWelcome"])
+        if app.navigationBars["Choose photos"].waitForExistence(timeout: 3) {
             XCTAssertFalse(app.buttons["scan"].exists)
             capture("23-large-scan")
-            tap("hostedWelcome")
-            let field = app.secureTextFields["inviteCode"]
-            reveal(field)
+            reveal(app.buttons["analyze"])
+            XCTAssertFalse(app.buttons["analyze"].isEnabled)
             capture("24-large-paste")
-            // Form loads its remaining rows as they approach the viewport.
-            let accept = app.buttons["claimInvite"]
-            for _ in 0..<4 where !accept.exists || !app.frame.intersects(accept.frame) {
-                app.swipeUp()
-            }
-            XCTAssertTrue(accept.waitForExistence(timeout: 5))
-            XCTAssertTrue(app.frame.intersects(accept.frame))
-            XCTAssertFalse(accept.isEnabled)
             app.terminate()
             return
         }
@@ -279,43 +259,70 @@ final class JourneyTests: XCTestCase {
         }
         let start = ProcessInfo.processInfo.systemUptime
         app.launch()
-        XCTAssertTrue(app.buttons["hostedWelcome"].waitForExistence(timeout: 10))
+        let choose = app.buttons["choosePhotos"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["scan"].exists)
-        capture("28-invite")
-        tap("hostedWelcome")
-        let field = app.secureTextFields["inviteCode"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.secureTextFields["ownKey"].exists)
-        field.tap()
-        field.typeText(String(repeating: "a", count: 43))
-        let accept = app.buttons["claimInvite"]
-        if !accept.exists || !accept.isHittable {
-            if app.keyboards.firstMatch.exists { field.typeText("\n") }
-            for _ in 0..<5 where !accept.exists || !accept.isHittable { app.swipeUp() }
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        XCTAssertFalse(app.buttons["analyze"].isEnabled)
+        capture("28-photos")
+        tap("choosePhotos")
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let permission = system.alerts.buttons.matching(identifier: "kTCCServicePhotos-allow-button").firstMatch
+        XCTAssertTrue(permission.waitForExistence(timeout: 12), "Expected first-run Photos permission")
+        // SpringBoard initially exposes the buttons while expanding its photo preview.
+        XCTAssertEqual(permission.label, "Allow Full Access")
+        capture("28a-system-permission")
+        let button = permission.frame
+        XCTAssertFalse(button.isEmpty)
+        permission.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(permission.waitForNonExistence(timeout: 10))
+        let first = app.buttons["choose-Curator-A.jpg"]
+        let second = app.buttons["choose-Curator-B.jpg"]
+        // No scroll or navigation here. Returning from the permission prompt must
+        // put the first row in view, including at the largest Dynamic Type size.
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        capture("28b-grid")
+        let navigation = app.navigationBars.firstMatch
+        for photo in [first, second] {
+            XCTAssertTrue(photo.isHittable)
+            XCTAssertFalse(photo.isSelected)
+            XCTAssertGreaterThanOrEqual(photo.frame.minY, navigation.frame.maxY)
+            XCTAssertLessThanOrEqual(photo.frame.maxY, app.frame.maxY)
         }
-        tap("claimInvite")
-        let choose = app.buttons["lastWeekend"]
-        XCTAssertTrue(choose.waitForExistence(timeout: 12))
-        wait(for: [expectation(for: NSPredicate(format: "enabled == 1"), evaluatedWith: choose)], timeout: 12)
-        let ready = ProcessInfo.processInfo.systemUptime
-        tap("lastWeekend")
-        XCTAssertTrue(app.buttons["confirmSelection"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["confirmSelection"].isEnabled)
-        for _ in 0..<4 where !app.buttons["choose-a001"].exists { app.swipeUp() }
-        tap("choose-a001")
-        tap("choose-a002")
+        first.tap()
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(second.isSelected)
+        capture("28c-first-selection")
+        let retry = app.buttons["retryAccess"]
+        scrollTo(retry)
+        XCTAssertFalse(app.buttons["analyze"].isEnabled)
         capture("29-selection")
-        tap("confirmSelection")
-        let allow = app.switches["allowAI"].firstMatch
-        reveal(allow)
-        XCTAssertEqual(allow.value as? String, "0")
-        XCTAssertFalse(app.buttons["startReview"].isEnabled)
-        XCTAssertEqual(app.switches["audioOptIn"].firstMatch.value as? String, "0")
+        retry.tap()
+        let failed = app.staticTexts["This iPhone couldn’t finish verification. Check again. Your selection stays here."]
+        XCTAssertTrue(failed.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["analyze"].isEnabled)
+        // A lazy grid can release off-screen items while the error is visible.
+        scrollTo(first, towardTop: true)
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(second.isSelected)
+        scrollTo(retry)
+        retry.tap()
+        scrollTo(second, towardTop: true)
+        XCTAssertTrue(app.descendants(matching: .any)["checkingAccess"].exists)
+        second.tap()
+        XCTAssertTrue(first.isSelected && second.isSelected)
+        let consent = app.staticTexts["reviewConsent"]
+        scrollTo(consent)
+        XCTAssertTrue(consent.label.contains("InnoSage and OpenAI"))
+        XCTAssertTrue(consent.label.contains("2 photos"))
+        let analyze = app.buttons["analyze"]
+        scrollTo(analyze)
+        wait(for: [expectation(for: NSPredicate(format: "enabled == 1"), evaluatedWith: analyze)], timeout: 16)
+        let ready = ProcessInfo.processInfo.systemUptime
+        XCTAssertFalse(app.switches["audioOptIn"].exists)
         capture("30-permission")
-        allow.tap()
-        reveal(app.buttons["startReview"])
         let approved = ProcessInfo.processInfo.systemUptime
-        tap("startReview")
+        analyze.tap()
         // The loopback gateway lost the final acknowledgement after accepting the upload.
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 30))
@@ -327,14 +334,18 @@ final class JourneyTests: XCTestCase {
         tap("refresh")
         XCTAssertTrue(app.buttons["curated"].waitForExistence(timeout: 15))
         scrollTo(app.staticTexts["complete"], towardTop: true)
+        let shortlist = app.staticTexts["shortlist"]
+        scrollTo(shortlist, aboveBar: true)
+        XCTAssertEqual(shortlist.label, "Simulated picks")
+        let firstDecision = app.staticTexts["decision-a001"]
+        scrollTo(firstDecision, aboveBar: true)
+        XCTAssertEqual(firstDecision.label, "Keep")
         let result = ProcessInfo.processInfo.systemUptime
         capture("32-result")
-        let similar = app.segmentedControls.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Similar'")).firstMatch
-        scrollTo(similar, aboveBar: true)
-        similar.tap()
-        XCTAssertTrue(similar.isSelected)
-        scrollTo(app.buttons["detail-a001"], aboveBar: true)
+        scrollTo(app.buttons["detail-a001"], towardTop: true, aboveBar: true)
         tap("detail-a001")
+        XCTAssertTrue(app.staticTexts["Pick · a001"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Alternative · a002"].waitForExistence(timeout: 10))
         capture("33-compare")
         scrollTo(app.buttons["replaceFirst"])
         tap("replaceFirst")
@@ -387,7 +398,7 @@ final class JourneyTests: XCTestCase {
         scrollTo(app.buttons["revoke"])
         tap("revoke")
         tap("confirmRevoke")
-        XCTAssertTrue(app.buttons["hostedWelcome"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["retryAccess"].waitForExistence(timeout: 10))
         app.terminate()
         let durations = ["launchToReadyMs": Int((ready - start) * 1000),
                          "launchToResultMs": Int((result - start) * 1000),
@@ -404,9 +415,9 @@ final class JourneyTests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.buttons["hostedWelcome"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.buttons["scan"].exists, !app.buttons["hostedWelcome"].isEnabled)
-        XCTAssertEqual(app.buttons["pastePairing"].exists, !app.buttons["hostedWelcome"].isEnabled)
+        let configured = app.navigationBars["Choose photos"].waitForExistence(timeout: 4)
+        XCTAssertEqual(app.buttons["scan"].exists, !configured)
+        XCTAssertEqual(app.buttons["pastePairing"].exists, !configured)
         XCTAssertFalse(app.buttons["scanFixture"].exists)
         capture("13-setup")
         app.terminate()
