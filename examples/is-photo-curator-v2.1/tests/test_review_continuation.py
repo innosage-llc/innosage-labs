@@ -599,7 +599,12 @@ class ReviewContinuation(unittest.TestCase):
             code, recovered, err = run_cli('session-1', 'curate', '--menu', '1', '--begin-first', '--no-open')
             self.assertEqual(code, 0, err)
             self.assertEqual(recovered['task']['requirement'], 'photos')
+            self.assertEqual(recovered['checkpoint']['owner_epoch'], 2)
             run1 = recovered['run']
+            # Prior owner session-a was fenced by Rule A auto-recovery.
+            code, sa_next, _ = run_cli('session-a', 'curation-next', '--run', run1)
+            self.assertEqual(code, 0)
+            self.assertEqual(sa_next['status'], 'owner_superseded')
             # Same session auto-resumes immediately with no takeover prompt.
             code, same_res, err = run_cli('session-1', 'curation-step', '--run', run1, '--begin', '--follow', '--no-open')
             self.assertEqual(code, 0, err)
@@ -642,7 +647,7 @@ class ReviewContinuation(unittest.TestCase):
                                          '--begin-first', '--take-over', '--no-open')
             self.assertEqual(code, 0, err)
             self.assertEqual(resumed['run'], run1)
-            self.assertEqual(resumed['checkpoint']['owner_epoch'], 2)
+            self.assertEqual(resumed['checkpoint']['owner_epoch'], 3)
             self.assertEqual(resumed['checkpoint']['submitted'], 1)
             self.assertEqual(resumed['task']['requirement'], 'finish')
             inv_after_resume = json.loads(inv_path.read_text(encoding='utf-8'))
@@ -668,12 +673,12 @@ class ReviewContinuation(unittest.TestCase):
             self.assertEqual(s1_open['status'], 'owner_superseded')
             self.assertEqual(self.path.read_bytes(), before_state)
 
-            # Rule B opt-in --restart-fresh: Session 3 takes over, bumps owner_epoch to 3, resets AI judgments, preserves manual choices.
+            # Rule B opt-in --restart-fresh: Session 3 takes over, bumps owner_epoch to 4, resets AI judgments, preserves manual choices.
             code, fresh_res, err = run_cli('session-3', 'curate', '--menu', '1', '--run', run1,
                                            '--begin-first', '--take-over', '--restart-fresh', '--no-open')
             self.assertEqual(code, 0, err)
             self.assertNotEqual(fresh_res['run'], run1)
-            self.assertEqual(fresh_res['checkpoint']['owner_epoch'], 3)
+            self.assertEqual(fresh_res['checkpoint']['owner_epoch'], 4)
             self.assertEqual(fresh_res['checkpoint']['submitted'], 0)
             self.assertEqual(fresh_res['task']['requirement'], 'photos')
             self.assertEqual(len(fresh_res['task']['ids']), 2)
@@ -1022,3 +1027,280 @@ class ReviewContinuation(unittest.TestCase):
         sub_item = next(i for i in reloaded['items'] if i['path'] == str(sub_photo))
         self.assertTrue(sub_item['user_modified'])
         self.assertIs(sub_item['selection'], False)
+
+    def test_superseded_and_unauthorized_preflight_never_mutate_state_or_spawn_daemon(self):
+        if sys.platform not in ('darwin', 'win32'):
+            self.skipTest('Requires native media helpers')
+        import os
+        from test_v2_workbench import write_synthetic_jpeg
+        root = self.root
+        w = self.w
+        w.deploy(w.runtime_for(root))
+        write_synthetic_jpeg(root / 'p1.jpg', width=320, height=240, seed=1)
+
+        def stop_any_server():
+            try:
+                if w.service_url(self.runtime):
+                    w.idle_upgrade(self.runtime, allow_unreadable_server=True)
+            except Exception:
+                pass
+        self.addCleanup(stop_any_server)
+
+        with tempfile.TemporaryDirectory() as injection:
+            Path(injection, 'sitecustomize.py').write_text(
+                'import os, sys\n'
+                'def deny(op, args):\n'
+                '    if op == "os.scandir" and not isinstance(args[0], int) and '
+                'os.path.basename(args[0]) == ' + repr(root.name) + ':\n'
+                '        raise PermissionError(1, "private-tcc", args[0])\n'
+                'sys.addaudithook(deny)\n',
+                encoding='utf-8',
+            )
+
+            def run_cli(session_id, *args, deny_root=False):
+                env = dict(os.environ)
+                env.pop('CODEX_THREAD_ID', None)
+                env['PC_REVIEWER_ID'] = session_id
+                if deny_root:
+                    env['PYTHONPATH'] = injection
+                else:
+                    env.pop('PYTHONPATH', None)
+                job = subprocess.run(
+                    [sys.executable, '-B', '-X', 'utf8', str(SCRIPTS / 'workspace.py'),
+                     '--root', str(root), *args],
+                    capture_output=True, encoding='utf-8', env=env, timeout=60,
+                )
+                payload = json.loads(job.stdout.splitlines()[-1]) if job.stdout.strip() else {}
+                return job.returncode, payload, job.stderr
+
+            # Build Session 2 active review (owner_epoch=2, session-1 superseded, submitted=1), NO server running.
+            run_id = 'active02'
+            with mock.patch.dict('os.environ', PC_REVIEWER_ID='session-1'):
+                owner1 = w.control.reviewer(dict(run=run_id))
+            with mock.patch.dict('os.environ', PC_REVIEWER_ID='session-2'):
+                owner2 = w.control.reviewer(dict(run=run_id))
+            self.state = dict(
+                run=run_id, status='review', desk='unified', scope='all', audio=False,
+                submitted=1, claimed=2, claim=dict(requirement='finish', ids=[]),
+                counts=dict(photos=1), rows={}, started=time.time(), updated=time.time(),
+                review_owner=owner2, owner_epoch=2,
+                superseded_owners=[dict(run=run_id, owner=owner1)],
+                runtime_sha256=w.revision(),
+            )
+            self.save()
+            (self.runtime / 'service.url').unlink(missing_ok=True)
+            before_active = self.path.read_bytes()
+
+            # 2a: Superseded TCC-denied Session 1 calling open-curated must NOT mutate Session 2's active review or spawn daemon.
+            code, res_2a, _ = run_cli('session-1', 'open-curated', '--no-open', deny_root=True)
+            self.assertEqual(code, 1)
+            self.assertEqual(res_2a['status'], 'owner_superseded')
+            self.assertEqual(self.path.read_bytes(), before_active)
+            self.assertFalse((self.runtime / 'service.url').exists())
+
+            # 2b: Unauthorized TCC-denied Session 3 calling curate (and curation-status) gets TAKEOVER_REQUIRED with zero mutation.
+            for cmd in (['curate', '--menu', '1', '--begin-first', '--no-open'], ['curation-status']):
+                code, res_2b, _ = run_cli('session-3', *cmd, deny_root=True)
+                self.assertEqual(code, 1)
+                self.assertEqual(res_2b['status'], 'takeover_required')
+                self.assertEqual(res_2b['code'], 'TAKEOVER_REQUIRED')
+                self.assertEqual(self.path.read_bytes(), before_active)
+                self.assertFalse((self.runtime / 'service.url').exists())
+
+            # 2c: Superseded readable Session 1 calling open-curated when server is stopped must NOT spawn app_v2.py.
+            code, res_2c, _ = run_cli('session-1', 'open-curated', '--no-open', deny_root=False)
+            self.assertEqual(code, 1)
+            self.assertEqual(res_2c['status'], 'owner_superseded')
+            self.assertEqual(self.path.read_bytes(), before_active)
+            self.assertFalse((self.runtime / 'service.url').exists())
+
+            # 2g: Superseded TCC-denied Session 1 calling open-curated against verified ready run must NOT wipe verification.
+            self.state.update(
+                status='ready', remaining={}, claim=None,
+                verification=dict(run=run_id, result='passed', pending_count=0, verified_at=time.time()),
+            )
+            self.save()
+            before_ready = self.path.read_bytes()
+            code, res_2g, _ = run_cli('session-1', 'open-curated', '--no-open', deny_root=True)
+            self.assertEqual(code, 1)
+            self.assertEqual(res_2g['status'], 'owner_superseded')
+            self.assertEqual(self.path.read_bytes(), before_ready)
+            reloaded = json.loads(self.path.read_text(encoding='utf-8'))
+            self.assertEqual(reloaded['status'], 'ready')
+            self.assertEqual(reloaded['verification']['result'], 'passed')
+            self.assertFalse((self.runtime / 'service.url').exists())
+
+    def test_rule_a_zero_submitted_auto_recovers_and_fences_old_owner(self):
+        if sys.platform not in ('darwin', 'win32'):
+            self.skipTest('Requires native media helpers')
+        import os
+        from test_v2_workbench import write_synthetic_jpeg
+        root = self.root
+        w = self.w
+        w.deploy(w.runtime_for(root))
+        self.path.unlink()
+        write_synthetic_jpeg(root / 'p1.jpg', width=480, height=320, seed=1)
+        write_synthetic_jpeg(root / 'p2.jpg', width=480, height=320, seed=2)
+
+        def run_cli(session_id, *args, deny_name=None, injection=None):
+            env = dict(os.environ)
+            env.pop('CODEX_THREAD_ID', None)
+            env['PC_REVIEWER_ID'] = session_id
+            if deny_name and injection:
+                Path(injection, 'sitecustomize.py').write_text(
+                    'import os, sys\n'
+                    'def deny(op, args):\n'
+                    '    if op == "os.scandir" and not isinstance(args[0], int) and '
+                    'os.path.basename(args[0]) == ' + repr(deny_name) + ':\n'
+                    '        raise PermissionError(13, "private-sub", args[0])\n'
+                    'sys.addaudithook(deny)\n',
+                    encoding='utf-8',
+                )
+                env['PYTHONPATH'] = injection
+            else:
+                env.pop('PYTHONPATH', None)
+            job = subprocess.run(
+                [sys.executable, '-B', '-X', 'utf8', str(SCRIPTS / 'workspace.py'),
+                 '--root', str(root), *args],
+                capture_output=True, encoding='utf-8', env=env, timeout=120,
+            )
+            payload = json.loads(job.stdout.splitlines()[-1]) if job.stdout.strip() else {}
+            return job.returncode, payload, job.stderr
+
+        with self.local_server(), tempfile.TemporaryDirectory() as injection:
+            # 1b: Session 1 claims batch 1 (submitted=0, counts.photos=2) and exits without submitting.
+            code, s1, err = run_cli('session-1', 'curate', '--menu', '1', '--begin-first', '--no-open')
+            self.assertEqual(code, 0, err)
+            self.assertEqual(s1['checkpoint']['submitted'], 0)
+            self.assertEqual(s1['checkpoint']['owner_epoch'], 1)
+            run1 = s1['run']
+            # Session 2 auto-recovers immediately WITHOUT --take-over (Rule A), bumps owner_epoch, and fences Session 1.
+            code, s2, err = run_cli('session-2', 'curate', '--menu', '1', '--begin-first', '--no-open')
+            self.assertEqual(code, 0, err)
+            self.assertEqual(s2['run'], run1)
+            self.assertEqual(s2['checkpoint']['owner_epoch'], 2)
+            self.assertEqual(s2['task']['requirement'], 'photos')
+            code, s1_next, _ = run_cli('session-1', 'curation-next', '--run', run1)
+            self.assertEqual(code, 0)
+            self.assertEqual(s1_next['status'], 'owner_superseded')
+            code, s1_open, _ = run_cli('session-1', 'open-curated', '--no-open')
+            self.assertEqual(code, 1)
+            self.assertEqual(s1_open['status'], 'owner_superseded')
+
+            # 1c: Still at submitted=0 with active claim, Session 2 hits subfolder EACCES -> blocked.
+            (root / 'denied-sub').mkdir()
+            code, blocked, _ = run_cli('session-2', 'curate', '--menu', '1', '--begin-first', '--no-open',
+                                       deny_name='denied-sub', injection=injection)
+            self.assertEqual(code, 1)
+            self.assertEqual(blocked['status'], 'blocked')
+            self.assertEqual(blocked['scan_issue']['code'], 'SCAN_ACCESS_DENIED')
+            # Session 3 auto-recovers immediately WITHOUT --take-over (Rule A), bumps owner_epoch to 3, and fences Session 2.
+            code, s3, err = run_cli('session-3', 'curate', '--menu', '1', '--begin-first', '--no-open')
+            self.assertEqual(code, 0, err)
+            self.assertEqual(s3['run'], run1)
+            self.assertEqual(s3['checkpoint']['owner_epoch'], 3)
+            self.assertNotIn('scan_issue', s3)
+            code, s2_next, _ = run_cli('session-2', 'curation-next', '--run', run1)
+            self.assertEqual(code, 0)
+            self.assertEqual(s2_next['status'], 'owner_superseded')
+
+    def test_manual_scan_without_progress_file_does_not_create_malformed_progress(self):
+        if sys.platform not in ('darwin', 'win32'):
+            self.skipTest('Requires native media helpers')
+        from test_v2_workbench import write_synthetic_jpeg
+        root = self.root
+        w = self.w
+        w.deploy(w.runtime_for(root))
+        write_synthetic_jpeg(root / 'photo.jpg', width=480, height=320, seed=5)
+        self.path.unlink()  # No curation-progress.json exists!
+        legacy_inv = dict(
+            items=[], total=0, done=0, status='awaiting_visual_review',
+            roots=[str(root)],
+            errors=[str(PermissionError(1, 'private-tcc', str(root)))],
+        )
+        (self.runtime / 'scan-v5.json').write_text(json.dumps(legacy_inv), encoding='utf-8')
+        with self.local_server():
+            scan_job = subprocess.run(
+                [sys.executable, '-B', '-X', 'utf8', str(SCRIPTS / 'workspace.py'), '--root', str(root), 'scan'],
+                capture_output=True, encoding='utf-8', timeout=120,
+            )
+            self.assertEqual(scan_job.returncode, 0, scan_job.stderr + scan_job.stdout)
+            repaired = json.loads((self.runtime / 'scan-v5.json').read_text(encoding='utf-8'))
+            self.assertEqual(repaired['errors'], [])
+            self.assertEqual(len(repaired['items']), 1)
+            # Must NOT synthesize a malformed curation-progress.json when prior was empty.
+            self.assertFalse(self.path.exists())
+            status_job = subprocess.run(
+                [sys.executable, '-B', '-X', 'utf8', str(SCRIPTS / 'workspace.py'),
+                 '--root', str(root), 'curation-status'],
+                capture_output=True, encoding='utf-8', timeout=60,
+            )
+            self.assertNotIn("'started'", status_job.stderr)
+            self.assertIn('请先启动本轮筛选', status_job.stderr)
+
+    def test_restart_fresh_with_unreadable_subfolder_preserves_prior_ai_judgments(self):
+        if sys.platform not in ('darwin', 'win32'):
+            self.skipTest('Requires native media helpers')
+        import os
+        from test_v2_workbench import write_synthetic_jpeg
+        root = self.root
+        w = self.w
+        w.deploy(w.runtime_for(root))
+        self.path.unlink()
+        write_synthetic_jpeg(root / 'p1.jpg', width=480, height=320, seed=9)
+
+        def run_cli(session_id, *args, deny_name=None, injection=None):
+            env = dict(os.environ)
+            env.pop('CODEX_THREAD_ID', None)
+            env['PC_REVIEWER_ID'] = session_id
+            if deny_name and injection:
+                Path(injection, 'sitecustomize.py').write_text(
+                    'import os, sys\n'
+                    'def deny(op, args):\n'
+                    '    if op == "os.scandir" and not isinstance(args[0], int) and '
+                    'os.path.basename(args[0]) == ' + repr(deny_name) + ':\n'
+                    '        raise PermissionError(13, "private-sub", args[0])\n'
+                    'sys.addaudithook(deny)\n',
+                    encoding='utf-8',
+                )
+                env['PYTHONPATH'] = injection
+            else:
+                env.pop('PYTHONPATH', None)
+            job = subprocess.run(
+                [sys.executable, '-B', '-X', 'utf8', str(SCRIPTS / 'workspace.py'),
+                 '--root', str(root), *args],
+                capture_output=True, encoding='utf-8', env=env, timeout=120,
+            )
+            payload = json.loads(job.stdout.splitlines()[-1]) if job.stdout.strip() else {}
+            return job.returncode, payload, job.stderr
+
+        with self.local_server(), tempfile.TemporaryDirectory() as injection:
+            code, s1, err = run_cli('session-1', 'curate', '--menu', '1', '--begin-first', '--no-open')
+            self.assertEqual(code, 0, err)
+            run1 = s1['run']
+            with tempfile.TemporaryDirectory() as td:
+                dec = Path(td) / 'dec.json'
+                dec.write_text(json.dumps({'decisions': [
+                    dict(numbers=[1], keep=True, reason='Keep p1'),
+                ]}), encoding='utf-8')
+                code, _, err = run_cli('session-1', 'curation-submit', '--run', run1, '--batch',
+                                       str(s1['task']['number']), str(dec), '--begin-next', '--no-open')
+            self.assertEqual(code, 0, err)
+            inv_path = self.runtime / 'scan-v5.json'
+            inv_before = inv_path.read_bytes()
+            photo_before = next(i for i in json.loads(inv_before)['items'] if i['kind'] == 'photo')
+            self.assertIs(photo_before['recommendation'], True)
+
+            # Subfolder becomes unreadable before Session 2 runs --take-over --restart-fresh.
+            (root / 'denied-sub').mkdir()
+            code, failed, _ = run_cli('session-2', 'curate', '--menu', '1', '--run', run1,
+                                      '--begin-first', '--take-over', '--restart-fresh', '--no-open',
+                                      deny_name='denied-sub', injection=injection)
+            self.assertEqual(code, 1)
+            self.assertEqual(failed['status'], 'blocked')
+            self.assertEqual(failed['scan_issue']['code'], 'SCAN_ACCESS_DENIED')
+            self.assertEqual(failed['scan_issue']['scope'], 'subfolder')
+            # Prior scan-v5.json AI recommendations must remain completely untouched!
+            self.assertEqual(inv_path.read_bytes(), inv_before)
+            photo_after = next(i for i in json.loads(inv_path.read_text(encoding='utf-8'))['items'] if i['kind'] == 'photo')
+            self.assertIs(photo_after['recommendation'], True)

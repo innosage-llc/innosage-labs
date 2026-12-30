@@ -74,18 +74,12 @@ def is_superseded(state):
 
 
 def has_saved_progress(state):
-    """Rule A vs Rule B boundary: True only when saved progress or an active non-empty review exists."""
+    """Rule A vs Rule B boundary: True only when actual review progress exists (submitted > 0 or clearing)."""
     if not isinstance(state, dict) or state.get('status') == 'ready':
         return False
-    if state.get('submitted', 0) > 0:
+    if (state.get('submitted') or 0) > 0:
         return True
     if state.get('clearing'):
-        return True
-    if state.get('claim') and state.get('status') in ('review', 'checking', 'blocked', 'paused'):
-        return True
-    if state.get('status') in ('review', 'checking', 'paused') and any(
-        isinstance(v, int) and v > 0 for v in (state.get('counts') or {}).values()
-    ):
         return True
     return False
 
@@ -261,11 +255,14 @@ def authorize(state, takeover=False, *, runtime=None, allow_ready=True):
             state['owner_epoch'] = 1
             return True
         return False
-    # Rule A: zero saved progress / unstarted or scan-blocked run auto-recovers immediately.
+    # Rule A: zero saved progress / unstarted or scan-blocked run auto-recovers immediately,
+    # while bumping owner_epoch and fencing the previous owner under Rule C.
     if not has_saved_progress(state):
+        _record_superseded(state, state.get('run'), owner, current)
+        state['owner_epoch'] = max(1, state.get('owner_epoch') or 1) + 1
+        state.pop('begun', None)
         if current:
             state['review_owner'] = current
-            state['owner_epoch'] = max(1, state.get('owner_epoch') or 0)
         else:
             state.pop('review_owner', None)
         return True

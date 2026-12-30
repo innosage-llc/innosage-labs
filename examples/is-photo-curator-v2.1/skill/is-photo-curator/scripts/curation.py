@@ -196,8 +196,6 @@ def record_scan_failure(s, issue):
     if s.get('status') == 'ready':
         s['scan_after_ready'] = True
         s.pop('review_owner', None)
-    if not control.has_saved_progress(s):
-        s.pop('review_owner', None)
     s.pop('verification', None)
     s.setdefault('rows', {})
     s.update(status='blocked', scan_issue=scan_issue.clean(issue))
@@ -904,6 +902,11 @@ def resume_review(s, no_open):
                         'last_receipt', 'takeovers', 'usage_record'):
                 if key in prior:
                     s[key] = prior[key]
+    else:
+        if prior.get('superseded_owners') and not s.get('superseded_owners'):
+            s['superseded_owners'] = list(prior['superseded_owners'])
+        if (prior.get('owner_epoch') or 0) > (s.get('owner_epoch') or 0):
+            s['owner_epoch'] = prior['owner_epoch']
     if is_link(vr.PHOTO_STATE) or is_link(vr.STATE) or (vr.PHOTO_STATE.exists() and vr.STATE.exists()):
         raise ValueError('请先核对审核记录。')
     if not vr.PHOTO_STATE.is_file():
@@ -1088,6 +1091,10 @@ def _restart_fresh_ai_state(prior):
     """Reset AI judgments for --take-over --restart-fresh while preserving manual keep/reject choices."""
     import review_help
     with operations.exclusive(HERE, wait=True):
+        _, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
+        if errors:
+            record_scan_failure(prior, errors[0])
+            raise scan_issue.Failure(errors[0])
         if vr.PHOTO_STATE.is_file():
             data = journal.load(vr.PHOTO_STATE)
             if data.get('current_round') or data['status'] not in (*vr.EDITABLE, 'scanning'):

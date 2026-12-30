@@ -235,6 +235,14 @@ def _record_preflight_scan_failure(runtime, issue):
     try:
         with file_lock(runtime / 'curation.lock'):
             prior = control.snapshot(runtime)
+            takeover = os.environ.get('PC_TAKE_OVER') == '1'
+            if prior and not takeover:
+                if control.is_superseded(prior):
+                    return
+                if (prior.get('status') != 'ready'
+                        and control.has_saved_progress(prior)
+                        and control.checkpoint_info(prior)['owner'] == 'other'):
+                    return
             if not prior:
                 prior = dict(
                     run=secrets.token_hex(12),
@@ -246,10 +254,12 @@ def _record_preflight_scan_failure(runtime, issue):
                     rows={},
                     folder=workspace_root(runtime).name,
                 )
+                owner = control.reviewer(prior)
+                if owner:
+                    prior['review_owner'] = owner
+                    prior['owner_epoch'] = 1
             if prior.get('status') == 'ready':
                 prior['scan_after_ready'] = True
-                prior.pop('review_owner', None)
-            if not control.has_saved_progress(prior):
                 prior.pop('review_owner', None)
             prior.pop('verification', None)
             prior.setdefault('rows', {})
@@ -598,6 +608,39 @@ def curation(runtime, *args, begin_first=False, fresh=None):
         diagnostics.command(runtime, 'auto_step', started, result, expected=run)
 
 
+def _preflight_ownership(args, runtime):
+    """Reject superseded or unauthorized sessions before start() can mutate state or spawn daemons."""
+    if getattr(args, 'fresh_request', None):
+        return
+    if not runtime.is_dir():
+        return
+    prior = control.snapshot(runtime)
+    if not prior:
+        return
+    takeover = (
+        os.environ.get('PC_TAKE_OVER') == '1'
+        and args.command in ('curate', 'curation-step')
+    )
+    if not takeover and control.is_superseded(prior):
+        raise control.OwnerSuperseded(
+            '本轮复核已被另一会话接管，请立即停止当前会话的提交与状态修改。',
+            control.superseded_payload(prior),
+        )
+    takeover_commands = (
+        'curate', 'open-curated', 'curation-status', 'scan',
+        'apply-review', 'finish', 'event-plan', 'video-context', 'video-review',
+        'video-grids', 'live-moments', 'review-checks', 'group-check', 'scene-check', 'grids',
+    )
+    if not takeover and args.command in takeover_commands:
+        if (prior.get('status') != 'ready'
+                and control.has_saved_progress(prior)
+                and control.checkpoint_info(prior)['owner'] == 'other'):
+            raise control.TakeoverRequired(
+                '另一会话持有本轮已保存进度的复核。请向用户确认：默认使用 --take-over 接管并从已保存进度继续，或使用 --take-over --restart-fresh 从头重新分析（保留手动选择）。',
+                control.takeover_payload(prior, runtime),
+            )
+
+
 def advance(runtime, run, *, begin=False, follow=False, no_open=False, timeout=60, command='curation-step'):
     # Release each polling window without dropping the run binding or taking the writer lock.
     allow_takeover = bool(command == 'curation-step' and begin and os.environ.get('PC_TAKE_OVER') == '1')
@@ -633,6 +676,14 @@ def advance(runtime, run, *, begin=False, follow=False, no_open=False, timeout=6
             control.takeover_payload(control.snapshot(runtime), runtime),
         )
     if command == 'curation-step' and report.get('scope') != 'photos' and not report.get('worker_busy') and report['status'] in ('review','checking','ready'):
+        if (os.environ.get('PC_TAKE_OVER') != '1'
+                and report['status'] != 'ready'
+                and (report.get('checkpoint') or {}).get('has_saved_progress')
+                and (report.get('checkpoint') or {}).get('owner') == 'other'):
+            raise control.TakeoverRequired(
+                '另一会话持有本轮已保存进度的复核。请向用户确认：默认使用 --take-over 接管并从已保存进度继续，或使用 --take-over --restart-fresh 从头重新分析（保留手动选择）。',
+                control.takeover_payload(control.snapshot(runtime), runtime),
+            )
         start(runtime, False, ensure_scan=False, quiet=True)
         flags = ['--no-open'] if no_open else []
         if begin:
@@ -932,6 +983,13 @@ def main():
                         '本轮复核已被另一会话接管，请立即停止当前会话的提交与状态修改。',
                         control.superseded_payload(current),
                     )
+                if (current.get('status') != 'ready'
+                        and control.has_saved_progress(current)
+                        and control.checkpoint_info(current)['owner'] == 'other'):
+                    raise control.TakeoverRequired(
+                        '另一会话持有本轮已保存进度的复核。请向用户确认：默认使用 --take-over 接管并从已保存进度继续，或使用 --take-over --restart-fresh 从头重新分析（保留手动选择）。',
+                        control.takeover_payload(current, runtime),
+                    )
                 if current.get('run') != args.run:
                     print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                           next_action=dict(type='check_workspace'))))
@@ -974,6 +1032,7 @@ def main():
                     or (args.command == 'live-moments' and args.suggest is not None))
         if guarded and (args.command == 'scan' or judgment or control.snapshot(runtime).get('status') in
                         ('preparing','checking','review','paused','blocked')):
+            _preflight_ownership(args, runtime)
             if control.snapshot(runtime).get('status') in ('preparing','paused'):
                 raise ValueError('请先用选项 1 接续本轮筛选。')
             start(runtime,False,ensure_scan=False,quiet=True)
@@ -988,9 +1047,10 @@ def main():
                 if prior.get('runtime_sha256') not in (None,revision()):
                     raise RuntimeError(UPGRADE_WAIT)
                 result = dispatch(args,runtime,guarded=True)
-                if result == 0 and args.command == 'scan' and (issue or prior.get('scan_issue')):
+                if result == 0 and args.command == 'scan' and prior and (issue or prior.get('scan_issue')):
                     prior['last_scan_issue'] = scan_issue.clean(issue or prior.get('scan_issue'))
                     prior.pop('scan_issue', None)
+                    prior.pop('verification', None)
                     after_ready = bool(prior.pop('scan_after_ready', False))
                     prior.setdefault('rows', {})['scan'] = dict(label='检查素材', done=None, total=None, status='ready', note='', failed=0)
                     if prior.get('claim'):
@@ -1057,6 +1117,7 @@ def dispatch(args, runtime, guarded=False):
     if args.command in ('curate', 'curation-status', 'open-curated'):
         fresh = dict(ticket=args.fresh_request) if getattr(args, 'fresh_request', None) else None
         if not guarded:
+            _preflight_ownership(args, runtime)
             start(runtime, False, ensure_scan=False, quiet=True, fresh=fresh)
         flags = []
         if args.command == 'curate':
