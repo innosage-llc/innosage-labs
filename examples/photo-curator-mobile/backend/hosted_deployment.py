@@ -17,6 +17,15 @@ REPO_IMAGE = re.compile(r"(?:[a-z0-9.-]+(?::[0-9]+)?/)?"
                         r"[a-z0-9]+(?:[._-][a-z0-9]+)*@sha256:[a-f0-9]{64}\Z")
 PIN = re.compile(r"[a-f0-9]{64}\Z")
 AUTHORITY = "photo-curator-staging.innosage.co:8443"
+LOOPBACK_PORT = {"synthetic": 18746, "testers": 18744}
+
+
+def required_route(cohort):
+    """Expected split-host inventory. This declaration never installs a route."""
+    return {"authority": AUTHORITY, "forwardedHost": AUTHORITY, "cohort": cohort,
+            "vpsUpstreams": [{"peer": "Mac Studio", "privateTCP": 18745}],
+            "upstream": f"127.0.0.1:{LOOPBACK_PORT[cohort]}",
+            "exclusive": True, "fallbacks": [], "redirects": []}
 
 
 def rules(inbound, outbound, *, provider=False):
@@ -49,20 +58,15 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
     ip = target_record(environment, "a", provider_ip, verified_at, expires)["ipv4"]
     if not isinstance(pins, dict) or set(pins) != set(SLOTS) or any(not isinstance(p, str) or not PIN.fullmatch(p) for p in pins.values()) or len(set(pins.values())) != 3:
         raise ValueError("three distinct public leaf SHA256 pins required")
-    base = 29 if environment == "synthetic" else 30
-    root = f"/srv/photo-curator/{environment}"
-    prefix = f"photo-curator-{environment}"
-    plan = {"environment": environment, "authority": authority, "providerIPv4": str(ip),
+    base = 28 if environment == "synthetic" else 30
+    profile = "synthetic-v2" if environment == "synthetic" else "testers"
+    root = f"/srv/photo-curator/{profile}"
+    prefix = f"photo-curator-{profile}"
+    plan = {"environment": environment, "profile": profile, "authority": authority, "providerIPv4": str(ip),
             "providerVerifiedAt": verified_at, "providerExpires": expires,
             "compose": {"name": prefix, "services": {}, "networks": {}},
-            "configs": {}, "nft": {}, "targets": {}, "hostIngressPort": 18743 if environment == "synthetic" else 18744}
-    # A single exact existing Caddy site must select ONE cohort. This is
-    # a declarative handoff only, not an installed route or exclusivity proof.
-    plan["ingressRoute"] = {
-        "authority": AUTHORITY, "cohort": environment,
-        "upstream": f"127.0.0.1:{plan['hostIngressPort']}",
-        "exclusive": True,
-    }
+            "configs": {}, "nft": {}, "targets": {}, "hostIngressPort": LOOPBACK_PORT[environment]}
+    plan["ingressRoute"] = required_route(environment)
     plan["imagePolicy"] = {
         "reference": image, "pullPolicy": "never",
         "identityType": "local-config-id" if LOCAL_IMAGE.fullmatch(image) else "repository-digest",
@@ -103,6 +107,9 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
     gw_worker_allow = []
     gateway_config = {"state": "/state", "authority": authority, "port": 8743, "workers": {}}
     gateway_mounts = [mount("gateway/config.json", "/run/config.json"), mount("gateway/state", "/state", False)]
+    if environment == "testers":
+        gateway_config["projectFile"] = "/run/secrets/project"
+        gateway_mounts.append(mount("gateway/project", gateway_config["projectFile"]))
     for idx, slot in enumerate(SLOTS):
         subnet = 10 + idx
         private = "private-" + slot
@@ -124,7 +131,7 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
                                    "cohort": environment, "slot": slot,
                                    "bootstrapFile": "/run/secrets/bootstrap", "vaultKeyFile": "/run/secrets/vault",
                                    "trialKeyFile": "/run/secrets/trial" if funded else None}
-        uid_base = 21000 if environment == "synthetic" else 31000
+        uid_base = 22000 if environment == "synthetic" else 31000
         service(worker, uid_base + idx, ["python", "-B", "-m", "backend.hosted_worker", "--config", "/run/config.json"],
                 {private: w}, [mount(f"{worker}/config.json", "/run/config.json"),
                                mount(f"{worker}/state", "/state", False),
@@ -173,8 +180,7 @@ def bundle_files(plan):
     def encoded(value):
         return json.dumps(value, sort_keys=True, indent=2) + "\n"
     return {"plan.json": encoded(plan), "compose.json": encoded(plan["compose"]),
-            "caddy-route.caddy": (f"# Only inside existing {AUTHORITY} site block; one active cohort.\n"
-                                  f"reverse_proxy {plan['ingressRoute']['upstream']}\n"),
+            "required-route.json": encoded(plan["ingressRoute"]),
             **{f"{s}.json": encoded(c) for s, c in plan["configs"].items()},
             **{f"{s}-target.json": encoded(c) for s, c in plan["targets"].items()},
             **{f"{s}.nft": c for s, c in plan["nft"].items()}}

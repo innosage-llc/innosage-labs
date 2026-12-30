@@ -27,20 +27,20 @@ class ManagedTrialNativeSource(unittest.TestCase):
         self.assertIn("!(body is Credential)", check)
         self.assertIn("!(body is FundingSelection)", check)
         send = source.split("func send(", 1)[1]
-        self.assertLess(send.index("try checkServiceRoute"), send.index("let base"))
+        self.assertLess(send.index("try checkServiceRoute"), send.index("try endpoint.checkedURL()"))
         self.assertLess(send.index("try checkServiceRoute"), send.index("JSONEncoder()"))
         self.assertLess(send.index("try checkServiceRoute"), send.index("URLSession("))
 
-    def test_hosted_budget_and_admission_disclosed_and_exact(self):
+    def test_hosted_consent_never_uses_individual_limits(self):
         source = (APP / "WeekendApp.swift").read_text()
-        self.assertIn("one lifetime review", source)
-        self.assertIn("two paid AI turns within that review", source)
-        self.assertIn("Exhausted trial credits cannot be reset", source)
-        self.assertIn("Deleting a review or refreshing does not reset the trial", source)
+        for legacy in ("one lifetime review", "two paid AI turns", "trial credits", "reset the trial"):
+            self.assertNotIn(legacy, source)
+        self.assertIn("if let budget = budget.local", source)
+        self.assertIn("if let terms = app.connection?.budget?.local", source)
         wire = (APP / "Wire.swift").read_text()
-        self.assertIn("guard jobCents == 110, totalCents == 110", wire)
-        self.assertIn("holdCents == 54", wire)
-        self.assertIn("(0...totalCents).contains(remainingCents)", wire)
+        self.assertIn("openai-luna-medium-sponsored-1", wire)
+        self.assertIn("guard !hosted, limits.holdCents == 54", wire)
+        self.assertIn("guard hosted, terms.policy == Self.sponsoredPolicy", wire)
         connection = (APP / "Connection.swift").read_text()
         self.assertIn("try terms.validate(hosted: endpoint.hosted)", connection)
         self.assertIn("try limits.validate(hosted: endpoint.hosted)", connection)

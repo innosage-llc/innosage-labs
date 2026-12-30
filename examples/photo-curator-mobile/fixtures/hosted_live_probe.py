@@ -20,6 +20,8 @@ import tempfile
 import time
 import uuid
 
+from backend.hosted_deployment import required_route
+
 from .reference import compare, require, validate_completion
 from .trial import Evidence
 from .weekend import generate, manifest
@@ -83,7 +85,7 @@ def network_control(value, cohort):
     cannot attest a live namespace or substitute for an independent readback.
     Both modes retain the exact kernel table and fail closed on expiry.
     """
-    fields = {"mode", "planSHA256", "policyImageDigest", "namespaceReceipts",
+    fields = {"mode", "profile", "observedRoute", "priorRouteQuiesced", "endToEndVerified", "planSHA256", "policyImageDigest", "namespaceReceipts",
               "ingressMode", "ingressReadbackSHA256", "ingressSourceVerified", "loopbackPublicationVerified",
               "relayRefreshReceipts", "independentReadbackVerified",
               "freshStartGatesVerified", "providerExpiryVerified"}
@@ -96,7 +98,12 @@ def network_control(value, cohort):
             and all(value[k] is True for k in ("independentReadbackVerified", "ingressSourceVerified",
                                                "loopbackPublicationVerified", "freshStartGatesVerified", "providerExpiryVerified")),
             "independent network control proof")
-    require(cohort in ("synthetic", "testers"), "exact network proof cohort")
+    require(cohort in ("synthetic", "testers")
+            and value["profile"] == ("synthetic-v2" if cohort == "synthetic" else "testers"),
+            "exact network proof cohort and isolated profile")
+    require(value["priorRouteQuiesced"] is True and value["endToEndVerified"] is True
+            and json.dumps(value["observedRoute"], sort_keys=True) == json.dumps(required_route(cohort), sort_keys=True),
+            "exclusive split-host route readback including the private forward")
     if value["mode"] == "compose-netns-controller-v1":
         require(isinstance(value["policyImageDigest"], str)
                 and re.fullmatch(r"sha256:[0-9a-f]{64}", value["policyImageDigest"]),

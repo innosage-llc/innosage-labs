@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG && targetEnvironment(simulator)
+import CryptoKit
+#endif
 
 struct Delivery: View {
     @Environment(Curator.self) private var app
@@ -60,6 +63,17 @@ struct ActivityView: UIViewControllerRepresentable {
     let files: SharedFiles
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let controller = UIActivityViewController(activityItems: files.urls, applicationActivities: nil)
+        #if DEBUG && targetEnvironment(simulator)
+        if Fixture.active && Fixture.hosted {
+            // Record only the generated simulator items actually passed to UIKit.
+            let items = files.urls.map { url in
+                let data = try? Data(contentsOf: url)
+                return ["file": url.lastPathComponent,
+                        "sha256": data.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } ?? ""]
+            }
+            try? JSONEncoder().encode(items).write(to: Fixture.root.appending(path: "hosted-share.json"), options: .atomic)
+        }
+        #endif
         controller.view.accessibilityIdentifier = "nativeShare"
         controller.completionWithItemsHandler = { _, _, _, _ in files.remove() }
         return controller

@@ -210,46 +210,46 @@ def run():
         created["networks"].append(id)
         require(inspect("network",id)["Internal"] is True,net+" isolated")
     # Dummy sink and wrong peer in controlled networks only. No provider/DNS.
-    sink=start("sink",BASE,common+["--user","65534:65534","--sysctl","net.ipv4.ip_unprivileged_port_start=443","--network","name="+tag+"-uplink-a,ip=172.29.20.9"],
-               ["python","-Bu","-c",echo+"\necho('172.29.20.9',443); echo('172.29.20.9',8443);print('READY',flush=True);time.sleep(600)"])
-    wrong=start("wrong-peer",BASE,common+["--user","65534:65534","--sysctl","net.ipv4.ip_unprivileged_port_start=53","--network","name="+tag+"-private-a,ip=172.29.10.9","--network","name="+tag+"-ingress,ip=172.29.1.9"],
-                ["python","-Bu","-c",echo+"\necho('172.29.10.9',8443);udp('172.29.10.9',53);udp('172.29.10.9',9999);print('READY',flush=True);time.sleep(600)"])
+    sink=start("sink",BASE,common+["--user","65534:65534","--sysctl","net.ipv4.ip_unprivileged_port_start=443","--network","name="+tag+"-uplink-a,ip=172.28.20.9"],
+               ["python","-Bu","-c",echo+"\necho('172.28.20.9',443); echo('172.28.20.9',8443);print('READY',flush=True);time.sleep(600)"])
+    wrong=start("wrong-peer",BASE,common+["--user","65534:65534","--sysctl","net.ipv4.ip_unprivileged_port_start=53","--network","name="+tag+"-private-a,ip=172.28.10.9","--network","name="+tag+"-ingress,ip=172.28.1.9"],
+                ["python","-Bu","-c",echo+"\necho('172.28.10.9',8443);udp('172.28.10.9',53);udp('172.28.10.9',9999);print('READY',flush=True);time.sleep(600)"])
     wait_for(lambda:"READY" in docker("logs",sink),"sink readiness")
     wait_for(lambda:"READY" in docker("logs",wrong),"wrong-peer readiness")
     services=plan["compose"]["services"]
     def links(name):return {n:d["ipv4_address"] for n,d in services[name]["networks"].items()}
     for idx,slot in enumerate("abc"):
         node="worker-"+slot;addr=links(node)["private-"+slot]
-        application(node,links(node),21000+idx,echo+f"\necho('{addr}',8743);echo('127.0.0.1',40000);print('READY',flush=True);time.sleep(600)")
-    application("gateway",links("gateway"),21020,echo+"\necho('172.29.1.2',8744);echo('127.0.0.1',8743); print('READY',flush=True);time.sleep(600)")
-    application("relay-a",links("relay-a"),21010,"\nwith FixedRelay('172.29.10.4',443,'172.29.10.3','172.29.20.9',443) as srv:\n print('READY',flush=True);srv.serve_forever()\n",relay=True)
-    for dest,port,protocol in (("172.29.10.9",8443,"tcp"),("172.29.10.9",53,"udp"),("172.29.10.9",9999,"udp")):
+        application(node,links(node),22000+idx,echo+f"\necho('{addr}',8743);echo('127.0.0.1',40000);print('READY',flush=True);time.sleep(600)")
+    application("gateway",links("gateway"),22020,echo+"\necho('172.28.1.2',8744);echo('127.0.0.1',8743); print('READY',flush=True);time.sleep(600)")
+    application("relay-a",links("relay-a"),22010,"\nwith FixedRelay('172.28.10.4',443,'172.28.10.3','172.28.20.9',443) as srv:\n print('READY',flush=True);srv.serve_forever()\n",relay=True)
+    for dest,port,protocol in (("172.28.10.9",8443,"tcp"),("172.28.10.9",53,"udp"),("172.28.10.9",9999,"udp")):
         require(json.loads(query(wrong,connect,"4",protocol,dest,str(port)))["ok"],f"controlled wrong-peer {protocol} {port} ready")
-    require(json.loads(query(sink,connect,"4","tcp","172.29.20.9","8443"))["ok"],"controlled high-port sink ready")
+    require(json.loads(query(sink,connect,"4","tcp","172.28.20.9","8443"))["ok"],"controlled high-port sink ready")
     # Positive gateway/worker and loopback routes.
-    for idx,slot in enumerate("abc"):probe("gateway",f"172.29.{10+idx}.3",8743,True)
+    for idx,slot in enumerate("abc"):probe("gateway",f"172.28.{10+idx}.3",8743,True)
     probe("gateway","127.0.0.1",8743,True);probe("worker-a","127.0.0.1",40000,True)
     # relay starts with empty timed set, then local qualification-only target.
-    probe("worker-a","172.29.10.4",443,False)
-    nft(ctrl["relay-a"],"add","element","inet","photo_hosted","provider4","{172.29.20.9 timeout 4s}")
+    probe("worker-a","172.28.10.4",443,False)
+    nft(ctrl["relay-a"],"add","element","inet","photo_hosted","provider4","{172.28.20.9 timeout 4s}")
     record("relay-timed-element.json",json.loads(nft(ctrl["relay-a"],"-j","-n","list","set","inet","photo_hosted","provider4")))
-    probe("worker-a","172.29.10.4",443,True)
+    probe("worker-a","172.28.10.4",443,True)
     time.sleep(5)
-    probe("worker-a","172.29.10.4",443,False)
+    probe("worker-a","172.28.10.4",443,False)
     record("relay-expired-element.json",json.loads(nft(ctrl["relay-a"],"-j","-n","list","set","inet","photo_hosted","provider4")))
-    nft(ctrl["relay-a"],"add","element","inet","photo_hosted","provider4","{172.29.20.9 timeout 60s}")
+    nft(ctrl["relay-a"],"add","element","inet","photo_hosted","provider4","{172.28.20.9 timeout 60s}")
     record("relay-renewed-element.json",json.loads(nft(ctrl["relay-a"],"-j","-n","list","set","inet","photo_hosted","provider4")))
-    probe("worker-a","172.29.10.4",443,True)
+    probe("worker-a","172.28.10.4",443,True)
     # TCP/UDP blocked at source, observe attempted packets not absent peer.
-    for n,d,p,proto in (("worker-a","172.29.10.9",8443,"tcp"),("worker-a","172.29.10.9",53,"udp"),
-                        ("worker-a","172.29.10.9",9999,"udp"),("relay-a","172.29.20.9",8443,"tcp")):
+    for n,d,p,proto in (("worker-a","172.28.10.9",8443,"tcp"),("worker-a","172.28.10.9",53,"udp"),
+                        ("worker-a","172.28.10.9",9999,"udp"),("relay-a","172.28.20.9",8443,"tcp")):
         counter_add(n,"attempt",d,p,proto);probe(n,d,p,False,proto);require(counter_read(n,"attempt")>0,n+" denied packet attempted")
         nft(ctrl[n],"delete","table","inet","pc398_observe")
-    probe("worker-b","172.29.10.3",8743,False)
-    probe("worker-a","172.29.11.3",8743,False)
+    probe("worker-b","172.28.10.3",8743,False)
+    probe("worker-a","172.28.11.3",8743,False)
     probe("worker-a","::1",40000,False,family="6")
-    counter_add("gateway","attempt","172.29.1.9",8744,hook="input",direction="saddr")
-    result=json.loads(query(wrong,connect,"4","tcp","172.29.1.2","8744"));require(result["ok"] is False,"non-host ingress peer denied")
+    counter_add("gateway","attempt","172.28.1.9",8744,hook="input",direction="saddr")
+    result=json.loads(query(wrong,connect,"4","tcp","172.28.1.2","8744"));require(result["ok"] is False,"non-host ingress peer denied")
     require(counter_read("gateway","attempt")>0,"non-host ingress packet attempted")
     nft(ctrl["gateway"],"delete","table","inet","pc398_observe")
     # Verify stale marker cannot release fresh guard in same app namespace.

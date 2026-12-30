@@ -1,7 +1,9 @@
 # Photo Curator Mobile
 
-Choose the private InnoSage-hosted beta with a one-time invitation, or pair an iPhone once with a Mac you control. Tap **Curate Last Weekend** and
-**Allow & start**. Review up to nine photos and Live Photos plus video picks,
+In a configured private build, enter the InnoSage invitation, choose a
+weekend or date range and select the photos to review. InnoSage covers AI.
+The unconfigured build retains private Mac pairing and **Curate Last Weekend**.
+Check what will be sent and choose **Allow & start**. Review up to nine photos and Live Photos plus video picks,
 compare a burst, change the winner and share from the phone. Check the
 reviewed count and missing items before deciding what to keep.
 

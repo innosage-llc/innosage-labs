@@ -70,8 +70,8 @@ final class JourneyTests: XCTestCase {
         XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
         // Never transmit an invite in this UI-only configuration test.
         app.buttons["Close"].tap()
-        reveal(app.buttons["scan"])
-        XCTAssertTrue(app.buttons["scan"].isEnabled)
+        XCTAssertFalse(app.buttons["scan"].exists)
+        XCTAssertFalse(app.buttons["pastePairing"].exists)
     }
 
     func testHostedWelcomeUnconfigured() throws {
@@ -91,6 +91,25 @@ final class JourneyTests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
+        if app.buttons["hostedWelcome"].isEnabled {
+            reveal(app.buttons["hostedWelcome"])
+            XCTAssertFalse(app.buttons["scan"].exists)
+            capture("23-large-scan")
+            tap("hostedWelcome")
+            let field = app.secureTextFields["inviteCode"]
+            reveal(field)
+            capture("24-large-paste")
+            // Form loads its remaining rows as they approach the viewport.
+            let accept = app.buttons["claimInvite"]
+            for _ in 0..<4 where !accept.exists || !app.frame.intersects(accept.frame) {
+                app.swipeUp()
+            }
+            XCTAssertTrue(accept.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.frame.intersects(accept.frame))
+            XCTAssertFalse(accept.isEnabled)
+            app.terminate()
+            return
+        }
         let scan = app.buttons["scan"]
         reveal(scan)
         XCTAssertTrue(scan.isEnabled)
@@ -235,12 +254,159 @@ final class JourneyTests: XCTestCase {
         app.terminate()
     }
 
+    func testHostedSelectionToShare() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-hosted-review-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        // Lazy rows in the permission, review and comparison views can be
+        // multiple screens apart at maximum Dynamic Type.
+        func scrollTo(_ item: XCUIElement, towardTop: Bool = false, aboveBar: Bool = false) {
+            func visible() -> Bool {
+                guard item.exists && item.isHittable else { return false }
+                // XCTest may report a partially obscured cell as hittable
+                // even though tapping its center activates the sticky bar.
+                guard aboveBar else { return true }
+                let bar = app.buttons["curated"]
+                return bar.exists && item.frame.midY < bar.frame.minY - 8
+            }
+            for _ in 0..<18 {
+                if visible() { return }
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: towardTop ? 0.3 : 0.62))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: towardTop ? 0.62 : 0.3))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
+            if !visible() { capture("scroll-failure") }
+            XCTAssertTrue(visible(), item.description)
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        app.launch()
+        XCTAssertTrue(app.buttons["hostedWelcome"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["scan"].exists)
+        capture("28-invite")
+        tap("hostedWelcome")
+        let field = app.secureTextFields["inviteCode"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.secureTextFields["ownKey"].exists)
+        field.tap()
+        field.typeText(String(repeating: "a", count: 43))
+        let accept = app.buttons["claimInvite"]
+        if !accept.exists || !accept.isHittable {
+            if app.keyboards.firstMatch.exists { field.typeText("\n") }
+            for _ in 0..<5 where !accept.exists || !accept.isHittable { app.swipeUp() }
+        }
+        tap("claimInvite")
+        let choose = app.buttons["lastWeekend"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 12))
+        wait(for: [expectation(for: NSPredicate(format: "enabled == 1"), evaluatedWith: choose)], timeout: 12)
+        let ready = ProcessInfo.processInfo.systemUptime
+        tap("lastWeekend")
+        XCTAssertTrue(app.buttons["confirmSelection"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["confirmSelection"].isEnabled)
+        for _ in 0..<4 where !app.buttons["choose-a001"].exists { app.swipeUp() }
+        tap("choose-a001")
+        tap("choose-a002")
+        capture("29-selection")
+        tap("confirmSelection")
+        let allow = app.switches["allowAI"].firstMatch
+        reveal(allow)
+        XCTAssertEqual(allow.value as? String, "0")
+        XCTAssertFalse(app.buttons["startReview"].isEnabled)
+        XCTAssertEqual(app.switches["audioOptIn"].firstMatch.value as? String, "0")
+        capture("30-permission")
+        allow.tap()
+        reveal(app.buttons["startReview"])
+        let approved = ProcessInfo.processInfo.systemUptime
+        tap("startReview")
+        // The loopback gateway lost the final acknowledgement after accepting the upload.
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 30))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'saved on this iPhone'")).firstMatch.exists)
+        let interrupted = ProcessInfo.processInfo.systemUptime
+        capture("31-interruption")
+        alert.buttons["OK"].tap()
+        scrollTo(app.buttons["refresh"])
+        tap("refresh")
+        XCTAssertTrue(app.buttons["curated"].waitForExistence(timeout: 15))
+        scrollTo(app.staticTexts["complete"], towardTop: true)
+        let result = ProcessInfo.processInfo.systemUptime
+        capture("32-result")
+        let similar = app.segmentedControls.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Similar'")).firstMatch
+        scrollTo(similar, aboveBar: true)
+        similar.tap()
+        XCTAssertTrue(similar.isSelected)
+        scrollTo(app.buttons["detail-a001"], aboveBar: true)
+        tap("detail-a001")
+        capture("33-compare")
+        scrollTo(app.buttons["replaceFirst"])
+        tap("replaceFirst")
+        tap("confirmReplacement")
+        let marker = app.descendants(matching: .any)["manualPick"]
+        func showLock() {
+            XCTAssertTrue(app.buttons["output"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.buttons["curated"].waitForExistence(timeout: 10))
+            if !marker.waitForExistence(timeout: 2) { scrollTo(marker, towardTop: true) }
+            XCTAssertTrue(marker.waitForExistence(timeout: 15))
+        }
+        func reopen() {
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(app.buttons["connection"].waitForExistence(timeout: 15))
+            scrollTo(app.buttons["openLatest"])
+            tap("openLatest")
+            showLock()
+        }
+        showLock()
+        XCTAssertTrue(marker.label.contains("a002"))
+        let correction = marker.label
+        reopen()
+        XCTAssertEqual(marker.label, correction)
+        scrollTo(marker, aboveBar: true)
+        capture("34-reopened")
+        tap("curated")
+        tap("exportSelection")
+        XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 8))
+        tap("sharePicks")
+        tap("confirmShare")
+        XCTAssertTrue(app.descendants(matching: .any)["nativeShare"].waitForExistence(timeout: 25))
+        // UIKit can present the empty container several seconds before loading actions.
+        let controls = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label IN %@", ["Copy", "Copy Photo", "Save Image", "Save to Files", "AirDrop", "Options"]))
+        let deadline = Date().addingTimeInterval(25)
+        while Date() < deadline && !controls.allElementsBoundByIndex.contains(where: { $0.isHittable }) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        XCTAssertTrue(controls.allElementsBoundByIndex.contains(where: { $0.isHittable }), "Loaded system share actions")
+        capture("35-share")
+        reopen() // Do not choose a destination.
+        app.swipeUp()
+        scrollTo(app.buttons["deleteReview"], aboveBar: true)
+        tap("deleteReview")
+        tap("confirmDelete")
+        XCTAssertTrue(app.buttons["connection"].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["openLatest"].exists)
+        tap("connection")
+        scrollTo(app.buttons["revoke"])
+        tap("revoke")
+        tap("confirmRevoke")
+        XCTAssertTrue(app.buttons["hostedWelcome"].waitForExistence(timeout: 10))
+        app.terminate()
+        let durations = ["launchToReadyMs": Int((ready - start) * 1000),
+                         "launchToResultMs": Int((result - start) * 1000),
+                         "approvalToResultMs": Int((result - approved) * 1000),
+                         "recoveryMs": Int((result - interrupted) * 1000)]
+        let data = try JSONEncoder().encode(durations)
+        let metrics = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        metrics.name = "HostedTiming"
+        metrics.lifetime = .keepAlways
+        add(metrics)
+    }
+
     func testWeekend() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.buttons["scan"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["pastePairing"].exists)
+        XCTAssertTrue(app.buttons["hostedWelcome"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["scan"].exists, !app.buttons["hostedWelcome"].isEnabled)
+        XCTAssertEqual(app.buttons["pastePairing"].exists, !app.buttons["hostedWelcome"].isEnabled)
         XCTAssertFalse(app.buttons["scanFixture"].exists)
         capture("13-setup")
         app.terminate()

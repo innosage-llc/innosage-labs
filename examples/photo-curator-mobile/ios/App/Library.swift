@@ -72,6 +72,13 @@ struct Catalog: Codable {
     var items: [LocalItem]
     let title: String
     var isFixture: Bool { items.first?.file != nil }
+    func selecting(_ ids: Set<String>) -> Catalog {
+        var selection = items.filter { ids.contains($0.id) && $0.asset.available }
+        for index in selection.indices {
+            selection[index].asset.id = String(format: "a%03d", index + 1)
+        }
+        return Catalog(items: selection, title: title)
+    }
     subscript(_ id: String) -> LocalItem? { items.first { $0.id == id } }
 }
 
@@ -84,9 +91,16 @@ enum Fixture {
         false
         #endif
     }
+    static var hosted: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.arguments.contains("-hosted-review-fixture")
+        #else
+        false
+        #endif
+    }
     static var active: Bool {
         #if DEBUG && targetEnvironment(simulator)
-        isProvisioned && (ProcessInfo.processInfo.arguments.contains("-weekend-fixture") ||
+        isProvisioned && (hosted || ProcessInfo.processInfo.arguments.contains("-weekend-fixture") ||
             FileManager.default.fileExists(atPath: root.appending(path: "interactive").path))
         #else
         false

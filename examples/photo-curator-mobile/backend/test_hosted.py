@@ -1,4 +1,4 @@
-"""Synthetic-only wire and spend partition tests over three private HTTPS workers."""
+"""Synthetic wire tests. All three fake workers can claim here to stress isolation."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import http.client
@@ -158,7 +158,7 @@ class Hosted(unittest.TestCase):
                   headers={"X-Curator-Consent":"unexpected"})
         self.call("GET","/v2/budget",token=token,status=400,headers={"Origin":"https://evil.test"})
 
-    def test_actual_review_reservation_three_workers(self):
+    def test_synthetic_reservation_does_not_multiply_by_workers(self):
         tokens = {slot:self.claim(slot) for slot in SLOTS}
         def unavailable(**_):
             raise RuntimeError("synthetic uncertain provider outcome")
@@ -187,9 +187,11 @@ class Hosted(unittest.TestCase):
                     time.sleep(.01)
                 self.assertFalse(self.workers[slot].ledger.private_dispatch_state()["inFlight"])
             self.call("POST","/v2/jobs",job(count=1),tokens[slot],status=429)
-        for slot in SLOTS:
-            review(slot)
-        self.assertEqual(self.registry.budget()["reservedOrSpentMicros"],3240000)
+        review("a")
+        for slot in ("b", "c"):
+            self.call("POST","/v2/jobs",job(count=1),tokens[slot],status=429)
+        self.assertEqual(self.registry.budget()["reservedOrSpentMicros"],1080000)
+        self.assertEqual(self.registry.budget()["totalCents"],110)
 
     def test_cohort_blocks_concurrent_paid_and_cancelled_inflight_then_anomaly(self):
         tokens = {slot:self.claim(slot) for slot in SLOTS}
@@ -306,7 +308,8 @@ class Hosted(unittest.TestCase):
             with worker.ledger.lock,worker.ledger.db:
                 worker.ledger.db.execute("UPDATE spend SET micros=1080000")
             self.assertEqual(self.call("GET","/v2/budget",token=tokens[slot])["remainingCents"],2)
-            self.call("POST","/v2/jobs",job(count=1),tokens[slot],status=429)
+            self.call("POST","/v2/jobs",job(count=1),tokens[slot],status=429 if slot=="a" else 503)
+        self.assertTrue(self.registry.budget()["meteringHold"])
         self.assertEqual(self.registry.budget()["reservedOrSpentMicros"],3240000)
         a=self.targets["a"]
         self.stop_worker("a")

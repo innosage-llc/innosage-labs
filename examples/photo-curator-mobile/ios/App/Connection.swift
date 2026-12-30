@@ -116,10 +116,23 @@ struct API {
 
     func send(_ path: String, method: String = "GET", body: (any Encodable)? = nil) async throws -> Data {
         try checkServiceRoute(path, method: method, body: body)
-        let base = try endpoint.checkedURL()
+        var base = try endpoint.checkedURL()
+        var pin = endpoint.pin
+        #if DEBUG && targetEnvironment(simulator)
+        if endpoint.hosted && (Fixture.hosted || Fixture.isProvisioned) {
+            guard Fixture.hosted else { throw Failure.unsafe }
+            // The fixture cannot fall through to the public host, even with a missing or bad pin.
+            let bytes = try Data(contentsOf: Fixture.root.appending(path: "hosted.json"))
+            let loop = try Wire.decode(Endpoint.self, bytes)
+            guard Fixture.isProvisioned, loop.mode == .live, !loop.hosted,
+                  try loop.checkedURL().host == "127.0.0.1" else { throw Failure.unsafe }
+            base = try loop.checkedURL()
+            pin = loop.pin
+        }
+        #endif
         let v3 = ["/v3/invite/claim", "/v3/service", "/v3/credentials", "/v3/funding"]
         guard path.hasPrefix("/v1/") || path.hasPrefix("/v2/") || v3.contains(path), !path.contains(".."), !path.contains("//"),
-              let url = URL(string: endpoint.origin + path), url.host == base.host, url.port == base.port,
+              let url = URL(string: base.absoluteString + path), url.host == base.host, url.port == base.port,
               url.query == nil, url.fragment == nil else { throw Failure.unsafe }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -146,7 +159,7 @@ struct API {
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 45
         configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
-        let delegate = PinnedServer(url: base, pin: endpoint.pin)
+        let delegate = PinnedServer(url: base, pin: pin)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         do {

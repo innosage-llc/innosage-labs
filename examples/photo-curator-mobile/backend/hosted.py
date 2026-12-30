@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import socketserver
 import sqlite3
 import ssl
@@ -20,7 +21,7 @@ import time
 from .hosted_worker import LIMIT, secret_file
 from .protocol import MAX_BODY, Error, decode_body, fields, require, validate_action
 from .server import Handler, HOSTS
-from .storage import private_state
+from .storage import CENT, HOLD, Sponsored, private_state
 
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -103,7 +104,7 @@ class Target:
             raise ValueError("invalid bootstrap")
         return token
 
-    def call(self, method, path, token, body=None, consent=None, settings=False):
+    def call(self, method, path, token, body=None, consent=None, settings=False, *, dispatch=None):
         trust = ssl.create_default_context(cafile=str(self.certificate))
         trust.minimum_version = ssl.TLSVersion.TLSv1_2
         timeout = 2 if path == "/internal/dispatch-state" else 10
@@ -114,6 +115,8 @@ class Target:
             headers = {"Authorization": "Bearer " + token}
             if consent is not None:
                 headers["X-Curator-Consent"] = consent
+            if dispatch is not None:
+                headers["X-Curator-Dispatch"] = dispatch
             if settings:
                 headers["X-Curator-Settings"] = "1"
             payload = None
@@ -136,13 +139,26 @@ class Target:
             link.close()
 
 
+def validate_project(project):
+    fields(project, "authorization", "policy", "projectCents", "notBefore", "expiresAt")
+    Sponsored(project["authorization"])
+    require(project["policy"] == Sponsored.consent and type(project["projectCents"]) is int
+            and HOLD // CENT <= project["projectCents"] <= 1_000_000
+            and type(project["notBefore"]) is type(project["expiresAt"]) is int
+            and 0 < project["expiresAt"] - project["notBefore"] <= 86400, 503)
+
+
 class Registry:
-    def __init__(self, state, targets, invites=None, *, clock=time.time):
+    def __init__(self, state, targets, invites=None, *, clock=time.time, project=None):
         if set(targets) != set(SLOTS) or len({(t.host,t.port) for t in targets.values()}) != 3:
             raise ValueError("exactly three distinct workers required")
         if len({t.pin for t in targets.values()}) != 3 or len({digest(t.bootstrap()) for t in targets.values()}) != 3:
             raise ValueError("distinct worker trust required")
         self.state, self.targets, self.clock = state, targets, clock
+        if project is not None:
+            validate_project(project)
+        self.project = dict(project) if project is not None else None
+        self.consent = Sponsored.consent if self.project else CONSENT
         self.lock = threading.Lock()
         self.dispatch_lock = threading.Lock()
         self.ownership = private_state(state)
@@ -164,6 +180,8 @@ class Registry:
                 if set(invites) != set(SLOTS):
                     raise ValueError("exact three preapproved invites required")
                 with self.db:
+                    self.db.execute("CREATE TABLE funding_policy (binding TEXT NOT NULL)")
+                    self.db.execute("INSERT INTO funding_policy VALUES (?)", (self._policy_binding(),))
                     self.db.execute("""CREATE TABLE slots (slot TEXT PRIMARY KEY, binding TEXT NOT NULL,
                         invitation TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, consumed INTEGER NOT NULL,
                         token TEXT UNIQUE)""")
@@ -174,10 +192,22 @@ class Registry:
                         require(type(item["expires"]) is int and clock() < item["expires"] <= clock() + 86400)
                         self.db.execute("INSERT INTO slots VALUES(?,?,?,?,0,NULL)",
                                         (slot, targets[slot].binding(), item["digest"], item["expires"]))
-            with self.db:
-                self.db.execute("CREATE TABLE IF NOT EXISTS dispatch_pending "
-                                "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
-                                "slot TEXT NOT NULL, path TEXT NOT NULL, job TEXT, started INTEGER NOT NULL)")
+                    if self.project:
+                        self.db.execute("""CREATE TABLE project_accounting (
+                            slot TEXT PRIMARY KEY, checkpoint TEXT NOT NULL, micros INTEGER NOT NULL,
+                            awaiting INTEGER NOT NULL, held INTEGER NOT NULL)""")
+                        self.db.executemany("INSERT INTO project_accounting VALUES(?,?,0,0,0)",
+                                            [(slot, project["authorization"]) for slot in SLOTS])
+            if invites is not None or not self.project:
+                with self.db:
+                    self.db.execute("CREATE TABLE IF NOT EXISTS dispatch_pending "
+                                    "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                                    "slot TEXT NOT NULL, path TEXT NOT NULL, job TEXT, started INTEGER NOT NULL)")
+            if self.project:
+                self._checkpoints()
+                self.db.execute("SELECT slot FROM dispatch_pending")
+            if self.db.execute("SELECT binding FROM funding_policy").fetchall() != [(self._policy_binding(),)]:
+                raise ValueError("Immutable funding policy changed")
             rows = self.db.execute("SELECT slot,binding FROM slots").fetchall()
             if dict(rows) != {slot: t.binding() for slot,t in targets.items()}:
                 raise ValueError("immutable slot bindings changed")
@@ -186,6 +216,9 @@ class Registry:
                 self.db.close()
             self.ownership.__exit__(None,None,None)
             raise
+
+    def _policy_binding(self):
+        return digest(json.dumps(self.project or "synthetic-v2", sort_keys=True))
 
     def close(self):
         self.db.close()
@@ -215,10 +248,55 @@ class Registry:
         require(row,401)
         return self.targets[row[0]]
 
+    def _checkpoints(self):
+        rows = self.db.execute("SELECT slot,checkpoint,micros,awaiting,held FROM project_accounting ORDER BY slot").fetchall()
+        require(tuple(row[0] for row in rows) == SLOTS and all(
+            type(head) is str and DIGEST.fullmatch(head) and type(amount) is int and amount >= 0
+            and waiting in (0, 1) and held in (0, 1) for _, head, amount, waiting, held in rows), 503)
+        return rows
+
+    def _project_budget(self, parts):
+        # The gateway owns the project ledger. A worker may settle only the
+        # single outstanding dispatch at its exact checkpoint. An older worker,
+        # even one with a valid key and zero-cost history, cannot undo a debit.
+        for item in parts.values():
+            fields(item, "authorization", "checkpoint", "reservedOrSpentMicros", "meteringHold", "inFlight")
+            require(item["authorization"] == self.project["authorization"]
+                    and type(item["checkpoint"]) is str and DIGEST.fullmatch(item["checkpoint"])
+                    and type(item["reservedOrSpentMicros"]) is int and item["reservedOrSpentMicros"] >= 0
+                    and type(item["meteringHold"]) is bool and type(item["inFlight"]) is bool, 503)
+        with self.lock, self.db:
+            pending = self.db.execute("SELECT slot FROM dispatch_pending").fetchone()
+            for slot, head, settled, waiting, held in self._checkpoints():
+                item = parts[slot]
+                previous = (settled, waiting, held)
+                raw, busy = item["reservedOrSpentMicros"], item["inFlight"]
+                unknown = pending == (slot,)
+                stale = (head != item.pop("checkpoint") or raw < settled
+                         or (not waiting and (raw != settled or busy)))
+                if held or unknown or stale or item["meteringHold"] or raw > settled + HOLD:
+                    # Keep the reservation on an unknown admission. Never
+                    # automatically clear a mismatch, even on another restart.
+                    settled = max(raw, settled + (HOLD if (waiting or unknown) and not held else 0))
+                    held, waiting = 1, 0
+                elif waiting and not busy:
+                    settled, waiting = raw, 0
+                if (settled, waiting, held) != previous:
+                    self.db.execute("UPDATE project_accounting SET micros=?,awaiting=?,held=? WHERE slot=?",
+                                    (settled, waiting, held, slot))
+                item.update(reservedOrSpentMicros=settled + HOLD * waiting, meteringHold=bool(held))
+        total = sum(p["reservedOrSpentMicros"] for p in parts.values())
+        ceiling = self.project["projectCents"]
+        over = total > ceiling * CENT
+        return {"totalCents": ceiling, "reservedOrSpentMicros": total, "overCap": over,
+                "meteringHold": over or any(p["meteringHold"] for p in parts.values()), "workers": parts}
+
     def _budgets(self, dispatch=False):
-        path = "/internal/dispatch-state" if dispatch else "/internal/budget"
+        path = "/internal/dispatch-state" if dispatch or self.project else "/internal/budget"
         parts = {slot: self.targets[slot].call("GET", path, self.targets[slot].bootstrap())
                  for slot in SLOTS}
+        if self.project:
+            return self._project_budget(parts)
         for item in parts.values():
             fields(item, "totalCents", "reservedOrSpentMicros", "meteringHold", "overCap",
                    *(("inFlight",) if dispatch else ()))
@@ -228,12 +306,14 @@ class Registry:
                     and item["overCap"] == (item["reservedOrSpentMicros"] > LIMIT * 10000)
                     and (not dispatch or type(item["inFlight"]) is bool), 503)
         total = sum(p["reservedOrSpentMicros"] for p in parts.values())
-        over = total > 3 * LIMIT * 10000 or any(p["overCap"] for p in parts.values())
-        return {"totalCents": 3 * LIMIT, "reservedOrSpentMicros": total, "overCap": over,
+        # The isolated proof has one app cap. The two cold spares add no capacity.
+        over = total > LIMIT * CENT or any(p["overCap"] for p in parts.values())
+        return {"totalCents": LIMIT, "reservedOrSpentMicros": total, "overCap": over,
                 "meteringHold": over or any(p["meteringHold"] for p in parts.values()), "workers": parts}
 
     def budget(self):
-        return self._budgets()
+        with self.dispatch_lock:
+            return self._budgets()
 
     def dispatch_status(self):
         """Stopped-gateway operator audit only; never clear an ambiguous latch."""
@@ -246,6 +326,21 @@ class Registry:
                 return self._budgets(dispatch=True) | report | {"workerStateKnown": True}
             except Exception:
                 return report | {"workerStateKnown": False}
+
+    def _project_ready(self, report):
+        return (self.project["notBefore"] <= self.clock() < self.project["expiresAt"]
+                and not report["meteringHold"] and not any(p["inFlight"] for p in report["workers"].values())
+                and report["reservedOrSpentMicros"] + HOLD <= report["totalCents"] * CENT)
+
+    def terms(self, target, token):
+        # Validate the device independently at its worker before reporting availability.
+        data = target.call("GET", "/v2/budget", token)
+        fields(data, "policy", "available")
+        require(data["policy"] == self.consent and type(data["available"]) is bool, 503)
+        with self.lock:
+            pending = self.db.execute("SELECT 1 FROM dispatch_pending").fetchone()
+        return dict(policy=self.consent, available=data["available"] and not pending
+                    and self._project_ready(self.budget()))
 
     def dispatch(self, target, method, path, token, body, consent, settings):
         # No worker may start another paid turn before the preceding turn is
@@ -263,17 +358,27 @@ class Registry:
                 raise Error(503) from None
             require(time.monotonic() - started < 6 and not report["meteringHold"] and not any(
                     worker["inFlight"] for worker in report["workers"].values()), 503)
+            if self.project:
+                require(consent == self.consent, 403)
+                require(self._project_ready(report), 429)
+            else:
+                require(report["reservedOrSpentMicros"] + HOLD <= LIMIT * CENT, 429)
             slot, = [name for name, worker in self.targets.items() if worker is target]
             # Store an opaque job identifier and route only (no token, body,
             # prompt, image or key) for explicit operator reconciliation.
             match = re.fullmatch(r"/v[12]/jobs/([0-9a-fA-F-]{36})(?:/(?:action|evidence))?", path)
             job = match[1] if match else body.get("id")
             job = job if type(job) is str and re.fullmatch(r"[0-9a-fA-F-]{36}", job) else None
+            options = {}
             with self.lock, self.db:
+                if self.project:
+                    head, = self.db.execute("SELECT checkpoint FROM project_accounting WHERE slot=?", (slot,)).fetchone()
+                    next_head = secrets.token_hex(32)
+                    options["dispatch"] = head + ":" + next_head
                 self.db.execute("INSERT INTO dispatch_pending VALUES(1,?,?,?,?)",
                                 (slot, path, job, int(self.clock())))
             try:
-                result = target.call(method, path, token, body, consent, settings)
+                result = target.call(method, path, token, body, consent, settings, **options)
             except WorkerRejected:
                 # Auth/validation/limit rejection did not commit an admission.
                 with self.lock, self.db:
@@ -283,6 +388,10 @@ class Registry:
                 # Request may have committed; preserve the latch across restart.
                 raise Error(503) from None
             with self.lock, self.db:
+                if self.project:
+                    require(self.db.execute("UPDATE project_accounting SET checkpoint=?,awaiting=1 "
+                                            "WHERE slot=? AND checkpoint=? AND awaiting=0 AND held=0",
+                                            (next_head, slot, head)).rowcount == 1, 503)
                 self.db.execute("DELETE FROM dispatch_pending")
             return result
         finally:
@@ -344,10 +453,12 @@ class GatewayHandler(Handler):
         target = self.server.registry.target(token)
         proofs = self.headers.get_all("X-Curator-Consent",[])
         audits = self.headers.get_all("X-Curator-Settings",[])
-        require(proofs in ([],[CONSENT]) and audits in ([],["1"]),403)
+        require(proofs in ([],[self.server.registry.consent]) and audits in ([],["1"]),403)
         body = self._body()
         consent = proofs[0] if proofs else None
         settings = audits == ["1"]
+        if self.server.registry.project and self.path in ("/v1/budget", "/v2/budget"):
+            return self.server.registry.terms(target, token)
         if paid_route(self.command, self.path, body):
             return self.server.registry.dispatch(target, self.command, self.path, token, body, consent, settings)
         return target.call(self.command, self.path, token, body, consent, settings)
@@ -394,7 +505,11 @@ def main():
     args=parser.parse_args()
     os.umask(0o077)
     cfg=json.loads(secret_file(args.config))
-    fields(cfg,"state","authority","port","workers")
+    fields(cfg,"state","authority","port","workers", *(("projectFile",) if "projectFile" in cfg else ()))
+    project = None
+    if "projectFile" in cfg:
+        project = json.loads(secret_file(Path(cfg["projectFile"])))
+        validate_project(project)
     require(cfg["authority"] == HOSTED_AUTHORITY, 400)
     targets={}
     for slot,item in cfg["workers"].items():
@@ -406,7 +521,7 @@ def main():
     if args.command == "inventory":
         print(json.dumps(inventory(Path(cfg["state"]), cfg["authority"], targets), sort_keys=True))
         return
-    with closing(Registry(Path(cfg["state"]),targets,invites)) as registry:
+    with closing(Registry(Path(cfg["state"]),targets,invites,project=project)) as registry:
         if args.command=="serve":
             if not cfg["port"]:
                 raise ValueError("fixed loopback port required")

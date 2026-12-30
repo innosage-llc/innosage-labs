@@ -38,6 +38,7 @@ struct WeekendApp: App {
                         case .aiService: AIServiceSheet()
                         case .pairing: PairOffer()
                         case .dates: DateSelection()
+                        case .selection: LocalSelection()
                         case .approve: Consent().id(app.offerRevision)
                         case .connection: ConnectionSheet()
                         case .output: Delivery()
@@ -162,8 +163,10 @@ struct PairingHome: View {
                     .accessibilityHidden(true)
                 }
                 Text("Photo Curator").font(.system(.largeTitle, design: .serif).bold())
-                if !Fixture.active {
-                    Text("Choose your AI service").font(.title2.bold())
+                if !Fixture.active || Fixture.hosted {
+                    Text(Endpoint.hostedOrigin == nil
+                         ? "Choose photos, compare the picks and share your favorites."
+                         : "Choose photos, compare the picks and share your favorites. InnoSage covers the AI review.")
                     Primary("Continue with InnoSage", "cloud", "hostedWelcome") { app.sheet = .invite }
                         .disabled(app.busy || Endpoint.hostedOrigin == nil)
                     Text(Endpoint.hostedOrigin == nil
@@ -171,47 +174,10 @@ struct PairingHome: View {
                          : "Use the private invitation you received. Photos stay local until you approve a review.")
                         .font(.subheadline).foregroundStyle(Color.curatorSupportingText)
                 }
-                Text(Fixture.active ? "Connect your Mac" : "Use my own server").font(.title2.bold())
-                Text("On the same Wi-Fi, open Show Pairing Code on your Mac. Scan within five minutes. You’ll choose what to send before each review.")
-                    .foregroundStyle(.primary.opacity(0.78))
-                if app.busy { ProgressView("Pairing securely…") }
-                else if Fixture.active {
-                    #if DEBUG && targetEnvironment(simulator)
-                    Primary("Use simulator code", "qrcode", "scanFixture") {
-                        let url = Fixture.root.appending(path: "pair.json")
-                        guard let bytes = try? Data(contentsOf: url) else {
-                            app.notice = "Get a fresh code from your fixture server."
-                            return
-                        }
-                        try? FileManager.default.removeItem(at: url)
-                        app.scanCode(bytes)
-                    }
-                    #endif
-                } else if denied {
-                    Text("Camera access is off. Use Paste or allow Camera in Settings.")
-                    SettingsLink()
-                } else {
-                    Primary("Scan pairing code", "qrcode.viewfinder", "scan") {
-                        Task {
-                            let camera = await AVCaptureDevice.requestAccess(for: .video)
-                            denied = !camera
-                            if camera { app.sheet = .camera }
-                        }
-                    }
-                }
-                if !app.busy && !Fixture.active {
-                    let layout = typeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-                    layout {
-                        PasteButton(payloadType: String.self) { values in
-                            if let code = values.first { app.scanCode(Data(code.utf8)) }
-                        }
-                        .accessibilityIdentifier("pastePairing")
-                        .accessibilityLabel("Paste pairing code")
-                        Text("Paste activates when you copy the code as text. Use Universal Clipboard on your own Mac and iPhone.")
-                            .font(.subheadline).foregroundStyle(.primary.opacity(0.78))
-                            .accessibilityIdentifier("clipboardHelp")
-                    }
+                if Endpoint.hostedOrigin == nil || (Fixture.active && !Fixture.hosted) {
+                    selfHost
+                } else if app.busy {
+                    ProgressView("Accepting invitation…")
                 }
             }
             .frame(maxWidth: 500)
@@ -219,6 +185,51 @@ struct PairingHome: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             denied = Access.camera() == .blocked
+        }
+    }
+
+    @ViewBuilder private var selfHost: some View {
+        Text(Fixture.active ? "Connect your Mac" : "Use my own server").font(.title2.bold())
+        Text("On the same Wi-Fi, open Show Pairing Code on your Mac. Scan within five minutes. You’ll choose what to send before each review.")
+            .foregroundStyle(.primary.opacity(0.78))
+        if app.busy { ProgressView("Pairing securely…") }
+        else if Fixture.active {
+            #if DEBUG && targetEnvironment(simulator)
+            Primary("Use simulator code", "qrcode", "scanFixture") {
+                let url = Fixture.root.appending(path: "pair.json")
+                guard let bytes = try? Data(contentsOf: url) else {
+                    app.notice = "Get a fresh code from your fixture server."
+                    return
+                }
+                try? FileManager.default.removeItem(at: url)
+                app.scanCode(bytes)
+            }
+            #endif
+        } else if denied {
+            Text("Camera access is off. Use Paste or allow Camera in Settings.")
+            SettingsLink()
+        } else {
+            Primary("Scan pairing code", "qrcode.viewfinder", "scan") {
+                Task {
+                    let camera = await AVCaptureDevice.requestAccess(for: .video)
+                    denied = !camera
+                    if camera { app.sheet = .camera }
+                }
+            }
+        }
+        if !app.busy && !Fixture.active {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+            layout {
+                PasteButton(payloadType: String.self) { values in
+                    if let code = values.first { app.scanCode(Data(code.utf8)) }
+                }
+                .accessibilityIdentifier("pastePairing")
+                .accessibilityLabel("Paste pairing code")
+                Text("Paste activates when you copy the code as text. Use Universal Clipboard on your own Mac and iPhone.")
+                    .font(.subheadline).foregroundStyle(.primary.opacity(0.78))
+                    .accessibilityIdentifier("clipboardHelp")
+            }
         }
     }
 }
@@ -285,10 +296,10 @@ struct Destination: View {
     let endpoint: Endpoint
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(Fixture.active ? "Demo Mac" : endpoint.hosted ? "InnoSage private beta · " + endpoint.origin : endpoint.origin, systemImage: "lock.shield").font(.headline)
+            Label(Fixture.hosted ? "Hosted simulation · Local fixtures" : Fixture.active ? "Demo Mac" : endpoint.hosted ? "InnoSage private beta · " + endpoint.origin : endpoint.origin, systemImage: "lock.shield").font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
             Text(endpoint.mode == .fixture ? "Offline replay · Scripted choices" :
-                 endpoint.hosted ? "OpenAI · InnoSage trial credits" : "OpenAI · Live review may incur charges")
+                 endpoint.hosted ? "OpenAI · Paid by InnoSage" : "OpenAI · Live review may incur charges")
                 .foregroundStyle(.primary.opacity(0.78))
         }
     }
@@ -327,7 +338,7 @@ struct LibraryHome: View {
                         Text("Only the items you’ve allowed are visible.")
                         Button("Manage selected photos") { choosing = true }.frame(minHeight: 44)
                     }
-                    Primary("Curate Last Weekend", "calendar", "lastWeekend") { app.prepare(.last()) }
+                    Primary(app.connection?.endpoint.hosted == true ? "Choose from last weekend" : "Curate Last Weekend", "calendar", "lastWeekend") { app.prepare(.last()) }
                         .disabled(app.serviceBlocked)
                     if app.serviceBlocked {
                         Text("AI is unavailable. Saved picks remain available.")
@@ -387,6 +398,47 @@ private struct LimitedLibrary: UIViewControllerRepresentable {
         return host
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) {}
+}
+
+struct LocalSelection: View {
+    @Environment(Curator.self) private var app
+    @State private var selected = Set<String>()
+
+    var body: some View {
+        if let catalog = app.offer {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(catalog.title).font(.headline)
+                    Text("Choose the items to review. Nothing leaves this iPhone until you give permission.")
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 6)], spacing: 6) {
+                        ForEach(catalog.items) { item in
+                            let chosen = selected.contains(item.id)
+                            Button {
+                                if chosen { selected.remove(item.id) } else { selected.insert(item.id) }
+                            } label: {
+                                Thumbnail(item: item, edge: 240)
+                                    .overlay(alignment: .bottomTrailing) {
+                                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                                            .font(.title2).foregroundStyle(.white, Color.curator)
+                                            .background(.black.opacity(0.5), in: Circle()).padding(6)
+                                    }
+                            }
+                            .buttonStyle(.plain).disabled(!item.asset.available)
+                            .accessibilityLabel("\(item.asset.kind.label) \(item.id) at \(item.asset.time)")
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
+                            .accessibilityIdentifier("choose-\(item.id)")
+                        }
+                    }
+                }.padding()
+            }
+            .safeAreaInset(edge: .bottom) {
+                Primary("Review selection (\(selected.count))", "arrow.right", "confirmSelection") {
+                    app.choose(selected)
+                }.disabled(selected.isEmpty).padding().background(.bar)
+            }
+            .navigationTitle("Choose local photos")
+        }
+    }
 }
 
 struct DateSelection: View {
@@ -455,32 +507,31 @@ struct Consent: View {
                     let missing = offer.items.filter { !$0.asset.available }.count
                     if missing > 0 { Text("\(missing) unavailable locally. These will show as gaps.") }
                     Text("Send relative times, media types, durations, small previews and sampled frames to \(endpoint.destination). Originals stay in Photos.")
-                    if !offer.isFixture { Text("You approve closer photo details separately. Temporary samples on the selected server expire within 30 minutes.") }
+                    if endpoint.hosted || !offer.isFixture { Text("You approve closer photo details separately. Temporary samples on the selected server expire within 30 minutes.") }
                     if endpoint.mode == .live, let budget = app.connection?.budget {
                         Text("OpenAI · GPT-6 Luna Medium").font(.headline)
                         Text(app.fundingLabel).font(.subheadline.weight(.semibold))
                         Text(endpoint.hosted
-                             ? "InnoSage’s private beta server forwards visual samples, review context and your instructions to OpenAI using InnoSage trial credits. Faces and text may be visible. No personal API key is needed."
+                             ? "InnoSage’s private beta server forwards visual samples, review context and your instructions to OpenAI for this review. Faces and text may be visible."
                              : "The selected server forwards visual samples, review context and your instructions to OpenAI. Faces and text may be visible.")
                         Text("OpenAI applies the project’s data policy. Default abuse-monitoring logs may retain content for up to 30 days. Turning storage off is not zero retention.").font(.footnote)
                         if !endpoint.hosted && app.serviceStatus?.funding == .byok {
                             Text("Your OpenAI project’s policy and charges apply. The app’s review limits still apply.").font(.footnote)
                         }
-                        if endpoint.hosted {
-                            Text("Each invite allows one review for its lifetime, with at most two paid AI turns within that same review. Deleting a review or refreshing does not reset the trial.")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        Text("Local service limits (estimated USD) · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this service. Each request to OpenAI holds \(price(budget.holdCents)) until usage is known. These limits are not a provider invoice.")
-                            .font(.subheadline)
-                        if app.blockedByBalance {
-                            Text(endpoint.hosted
-                                 ? "Only \(price(budget.remainingCents)) available. New AI work cannot start at this balance. Exhausted trial credits cannot be reset; your saved choices remain available."
-                                 : "Only \(price(budget.remainingCents)) available. Each request needs \(price(budget.holdCents)). If another review is running, check again when it finishes.")
-                                .font(.subheadline.weight(.semibold))
-                                .accessibilityIdentifier("insufficientCredit")
-                            Button(endpoint.hosted ? "Check trial status" : "Check balance again") { app.refreshOffer() }
-                                .disabled(app.busy).frame(minHeight: 44)
-                                .accessibilityIdentifier("checkBalance")
+                        if let budget = budget.local {
+                            Text("Local service limits (estimated USD) · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this service. Each request to OpenAI holds \(price(budget.holdCents)) until usage is known. These limits are not a provider invoice.")
+                                .font(.subheadline)
+                            if app.blockedByBalance {
+                                Text("Only \(price(budget.remainingCents)) available. Each request needs \(price(budget.holdCents)). If another review is running, check again when it finishes.")
+                                    .font(.subheadline.weight(.semibold))
+                                    .accessibilityIdentifier("insufficientCredit")
+                                Button("Check balance again") { app.refreshOffer() }
+                                    .disabled(app.busy).frame(minHeight: 44)
+                                    .accessibilityIdentifier("checkBalance")
+                            }
+                        } else if app.blockedByBalance {
+                            Text("AI is paused. Your saved choices remain available.")
+                            Button("Check again") { app.refreshOffer() }.disabled(app.busy)
                         }
                         Toggle("Allow OpenAI to review this selection", isOn: $allowAI)
                             .accessibilityIdentifier("allowAI")
@@ -551,13 +602,18 @@ struct ConnectionSheet: View {
 struct InviteSheet: View {
     @Environment(Curator.self) private var app
     @State private var code = ""
+    @FocusState private var editingCode: Bool
     var body: some View {
         Form {
             Text("InnoSage private beta").font(.title2.bold())
-            Text("Paste your one-time invitation code or invitation link. This sends no photos and does not start AI. InnoSage funds the private beta; never enter your own OpenAI API key. Each invite allows one lifetime review with at most two paid AI turns within that review.")
             SecureField("Private invite", text: $code)
                 .textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .focused($editingCode)
+                .submitLabel(.done)
+                .onSubmit { editingCode = false }
                 .accessibilityIdentifier("inviteCode")
+            Text("Paste your one-time code or invitation link. Accepting sends no photos and starts no review.")
+                .font(.subheadline)
             Primary("Accept invite", "link", "claimInvite") {
                 let submitted = code
                 code = ""
@@ -566,6 +622,7 @@ struct InviteSheet: View {
             Text("If acceptance is interrupted, ask the beta operator to revoke any lost connection and issue a new invite. It is never retried automatically.")
                 .font(.footnote)
         }
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Private invitation")
         .onDisappear { code = "" }
     }
@@ -581,8 +638,7 @@ struct AIServiceSheet: View {
                 if let endpoint = app.connection?.endpoint {
                     Destination(endpoint: endpoint)
                     if endpoint.hosted {
-                        Text("InnoSage managed trial").font(.headline)
-                        Text("InnoSage provides trial credits for approved reviews. Each invite allows one lifetime review and at most two paid AI turns within that review. Credits are not replenished by deleting or refreshing a review. There is no personal API key or alternate funding option.")
+                        Text("InnoSage covers the AI review").font(.headline)
                         if app.serviceChecked, let status = app.serviceStatus {
                             Text(status.ready ? "Configured. Provider access is checked only during an approved review." : "AI is disabled or not configured.")
                         } else {
@@ -590,7 +646,7 @@ struct AIServiceSheet: View {
                         }
                         Text("When you approve a review, the private beta server sends visual samples, review context and your instructions to OpenAI. Audio is optional and OpenAI receives measured sound levels only.")
                             .font(.footnote)
-                        Text("If the service is unavailable or credits run out, new AI work stops. You can still view saved picks or request withdrawal and deletion when the server is reachable.")
+                        Text("If the service is unavailable, new AI work stops. You can still view saved picks or request withdrawal and deletion when the server is reachable.")
                             .font(.footnote)
                     } else if let status = app.serviceStatus {
                         Text(status.funding.label).font(.headline)
@@ -631,7 +687,7 @@ struct AIServiceSheet: View {
                         Text("Service status unavailable. Check the connection.")
                     }
                     Button("Refresh service") { app.refreshService() }.disabled(app.busy)
-                    if let terms = app.connection?.budget {
+                    if let terms = app.connection?.budget?.local {
                         Text("Local service limits (estimated USD): \(Double(terms.jobCents)/100, format: .currency(code: "USD")) per review · \(Double(terms.remainingCents)/100, format: .currency(code: "USD")) remaining. Not a provider invoice.")
                     }
                     if app.busy { ProgressView() }

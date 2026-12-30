@@ -16,8 +16,8 @@ leaves the hosted option unavailable. The site/account is not user-editable,
 requests use system TLS trust and refuse all redirects. No new Apple associated
 domain capability is implied; code paste is the initial beta path. A future
 universal link needs separate approved entitlement and site association.
-The optional **Use my own server** remains the existing private address +
-QR/TLS pin flow. No silent migration, login sharing or redirection.
+Unconfigured builds retain **Use my own server** with QR and pinned TLS.
+The reviewed hosted build opens directly to the invitation path. No silent migration, login sharing or redirection.
 
 `POST /v3/invite/claim` sends JSON `{"code":"<43-character base64url invite>"}`;
 no bearer yet. The server atomically consumes one private expiring invite and
@@ -46,18 +46,23 @@ optional, encrypted on the selected private server, never implicitly checked,
 returned or used for another account. Removing a self-host key does not activate
 owner funding. Already-submitted requests cannot be recalled.
 
-For hosted, ready means the operator's private, purpose-bound managed lease
-is currently valid locally; it is not proof of model access. One durable review,
-at most two metered turns and the $1.10 app limit per slot. Deleting a review,
-restarting or revoking a device does not return that admission or its budget.
+The managed wire value `trial` denotes InnoSage as payer. The tester's
+`GET /v2/budget` returns exactly `{"policy":"openai-luna-medium-sponsored-1","available":true}`
+or the same policy with availability false. Use the policy verbatim for
+`X-Curator-Consent` on a separately approved review. Reject legacy limits,
+missing or additional fields and other policies. Readiness is a local check.
+The private gateway meters one explicit project across independent workers,
+without per-tester limits. The separately authorized synthetic probe retains
+its original $1.10 one-review contract and cannot enter this phone flow.
+
 Saved results remain available for read/override/export/delete when funding is held.
 Expired, disabled or unknown funding never starts a paid request.
 
 ## First user value
 
 Choose a small recent date range or the weekend; use selected Photos permission.
-Preview selected count, missing items, exact destination/provider/funding and
-review/lifetime limit before choosing **Allow & start**. Default audio off.
+Select individual items locally and preview the count, destination, provider
+and data handling before choosing **Allow & start**. Default audio off.
 The existing transfer contract allows only aliased manifests with day/minute,
 duration and kind, resized views, observed timed frames and requested detail.
 It excludes filenames, EXIF/GPS, full originals and automatic audio. A separately

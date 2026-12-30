@@ -15,7 +15,7 @@ gateway and own opaque TCP relay. Each relay has its own provider uplink.
 Synthetic slot a is the only provider-capable worker; b/c have null trialKeyFile,
 no trial key mount, no relay/uplink/target/egress, and no provider refresh.
 They remain reserved inert spares (no device claims). Real three slots are
-separately funded under actual roster approval.
+funded by one dedicated project under actual roster approval.
 No shared worker outbound bridge, Docker socket, host network, privileges,
 capabilities, generic proxy or mutable root. Relay processes have no state,
 provider, vault or bootstrap mounts. Unique nonroot UIDs and start gates;
@@ -44,8 +44,9 @@ below. No successful real deployment is proved by generating the plan.
 Gateway remains loopback-only. Separate ingress-adapter shares its network
 namespace, listens only on static ingress-bridge IP:8744, accepts only
 that bridge host IPv4 and forwards unchanged bytes to 127.0.0.1:8743.
-Only gateway has Docker publication to host 127.0.0.1. Approved local HTTPS
-reverse proxy must target that port, preserve exact original Host, avoid
+The direct profile publishes only the gateway to Mac loopback. The Desktop
+profile publishes only its connector. The dedicated private forward must
+target the selected publication. Preserve the exact original Host, avoid
 logging auth, invite, URL/query data, body or media, and avoid analytics,
 caching or additional network paths. Actual Docker loopback publication
 and source semantics are deployment gates; if observed source differs,
@@ -83,7 +84,11 @@ Template, not a real deployment command:
 Validation regenerates canonical plan and every artifact, rejects modified,
 extra or symlinked files. Operator approval still binds exact manifest hash,
 immutable image/source and environment; a different valid manifest is not the
-approved manifest. Synthetic and real testers have disjoint Compose projects,
+approved manifest. The synthetic-v2 profile uses project photo-curator-synthetic-v2, six
+Desktop connector networks under 172.28, loopback 18746 and its own state
+and relay target records. Never attach it to #419, its 172.29 networks,
+18743 listener, volumes, grants, identities or spend ledger. A collision
+requires a hold. Synthetic and real testers have disjoint Compose projects,
 subnets, loopback port, UIDs, directories and state, but share exactly the
 single reviewed staging hostname sequentially. They also
 require independently authorized distinct credentials/invite digests and
@@ -181,34 +186,32 @@ single approved refresh, but must not be represented as sustained readiness.
 
 ## Single staged authority, mutually exclusive cohorts
 
-Both bundles accept only photo-curator-staging.innosage.co:8443: no second DNS,
-proxy site, TLS registration or synthetic hostname. Generated caddy-route.caddy
-is solely the reverse_proxy directive for insertion once into the already
-approved exact staging site block; it is not a whole Caddy configuration or
-instruction to reload, register TLS, trigger DNS or modify any other site.
-Its single target is the active cohort's host-loopback port (synthetic 18743
-or testers 18744). Do not combine fragments, upstreams, weighted routing,
-fallback, another route or wildcard. Caddy default HTTP upstream preserves
-the incoming Host, including the explicit :8443 port; validate exact behavior and no payload/access logging.
+Both bundles use only https://photo-curator-staging.innosage.co:8443.
+The historical #419 route was the staging CNAME, VPS Caddy TLS site,
+authenticated private link to Mac Studio TCP 18745 and a private forward
+to Mac loopback 18743. Current ownership is unverified. A VPS loopback
+upstream cannot select the Mac connector. Preserve the original Host
+including :8443. No new record, site or proxy is required by this plan.
 
-Before any ingress activation, independently inspect actual loaded Caddy
-route/config and listeners (not just file content), source/image/config
-hash and private invite inventory. Prove precisely one active gateway, one
-approved staging route targeting only its exact loopback upstream, no
-other path/route to either cohort, and no public listener on old/new ports.
-Synthetic first. For the real cohort switch: cut only this staging ingress
-and prove route disabled; preserve synthetic registry/ledger/worker state
-and evidence unchanged, stop all synthetic services; prove old port closed,
-old namespace/services stopped and state retained. Start real cohort under
-fresh independent namespace, image/source/pin/config and invite inventory
-checks and fresh nonce receipts; no use of prior synthetic identity or
-ledger. Recheck actual source and effective Caddy route/listeners live,
-confirm only real target and no synthetic target/fallback, then switch
-the one exact scoped site route. Never have both cohorts serving. If
-any fact unverified, retain route disabled and report. Rollback similarly
-cuts ingress, stops current cohort and preserves state; reactivating a
-prior cohort needs fresh independently approved identity, ledger and route
-checks. Generated artifact validation does not establish actual exclusivity.
+`required-route.json` describes the expected path. It installs nothing.
+The single VPS upstream is the approved Mac Studio private peer on TCP
+18745. The sole private forward target must be 127.0.0.1:18746 on that Mac
+for synthetic-v2, or 127.0.0.1:18744 for testers. Neither the old listener
+18743 nor the private port 18745 can be a target. The peer label identifies
+a role, never a DNS override or a substitute for private identity checks.
+
+Under separate operational authority, independently read actual DNS, TLS,
+loaded site, private identity, listeners and effective forwarding, including
+wildcard binds. Quiesce the previous route and preserve held state and
+evidence. Require one serving cohort, verified image identity, disjoint pins and state, role
+mounts, verified namespace rules and fresh invite inventory. No redirects,
+fallback, extra upstreams, public connector, payload logging or caching.
+After an authorized switch require fresh end-to-end readback through the
+exact site and private hop to that cohort only. Keep ingress disabled on
+uncertainty. Record the independent path as networkControl.observedRoute
+with priorRouteQuiesced and endToEndVerified true, bound to the original
+ingressReadbackSHA256 receipt. Never copy the plan as observed evidence.
+Generated artifact validation does not establish actual exclusivity.
 
 ## Authorized operator sequence (NOT performed)
 

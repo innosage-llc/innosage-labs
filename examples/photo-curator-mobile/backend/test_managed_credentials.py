@@ -17,7 +17,7 @@ class ManagedOnly(unittest.TestCase):
     def test_lease_matches_one_worker_one_model_time_and_limit(self):
         with TemporaryDirectory() as root:
             p = Path(root) / "lease"
-            good = dict(schema="managed-trial-v1", cohort="synthetic", slot="a", workerBinding=BIND,
+            good = dict(schema="managed-probe-v2", cohort="synthetic", slot="a", workerBinding=BIND,
                         provider="OpenAI", model="gpt-6-luna", effort="medium", maxCents=110,
                         maxReviews=1, maxTurns=2, notBefore=100, expiresAt=300, projectKey=SYNTH)
             def read(cohort="synthetic", slot="a", when=200):
@@ -33,7 +33,9 @@ class ManagedOnly(unittest.TestCase):
             self.assertIsNone(read(slot="b"))
             self.assertIsNone(read(cohort="testers"))
             p.write_text(json.dumps(good|{"cohort":"testers","slot":"b"}))
-            self.assertEqual(read(cohort="testers",slot="b"),SYNTH)
+            self.assertIsNone(read(cohort="testers",slot="b"))
+            p.write_text(json.dumps(good|{"schema":"managed-trial-v1"}))
+            self.assertIsNone(read())
             p.chmod(0o644)
             self.assertIsNone(read(cohort="testers",slot="b"))
             p.chmod(0o600); p.write_text(SYNTH)

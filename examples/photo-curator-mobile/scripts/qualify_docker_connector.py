@@ -76,7 +76,7 @@ def run():
         row=inspect("image",img);expect(row["Architecture"]=="arm64" and row["Os"]=="linux" and row["Id"]==(BASE.partition("@")[2] if img==BASE else args.helper),"exact pinned arm64 image")
     # Only host-inlet is external-capable, dedicated to a host-loopback publisher.
     # Every other network is internal. No connection to an internet target.
-    for network,subnet,internal in (("ingress","172.29.1",True),("host-inlet","172.29.2",False),("private-b","172.29.11",True)):
+    for network,subnet,internal in (("ingress","172.28.1",True),("host-inlet","172.28.2",False),("private-b","172.28.11",True)):
         flags=["--internal"] if internal else []
         id=docker("network","create",*flags,"--driver","bridge","--subnet",subnet+".0/24",
                   "--gateway",subnet+".1","--label","pc398.qualification="+name,name+"-"+network)
@@ -96,15 +96,15 @@ with socket.socket() as srv:
             try:c.sendall(c.recv(64))
             except OSError:pass
 """
-    gateway=start("gateway",BASE,common+["--user","21020:21020","--network","name="+name+"-ingress,ip=172.29.1.2",
+    gateway=start("gateway",BASE,common+["--user","22020:22020","--network","name="+name+"-ingress,ip=172.28.1.2",
         "--sysctl","net.ipv6.conf.all.disable_ipv6=1",*app_mount(g)],guard("gateway",echo))
-    adapter=start("ingress-adapter",BASE,common+["--user","21021:21021","--network","container:"+gateway,*app_mount(a)],
-        guard("ingress-adapter","\nwith FixedRelay('172.29.1.2',8744,'172.29.1.3','127.0.0.1',8743) as srv:\n print('READY',flush=True);srv.serve_forever()\n"))
+    adapter=start("ingress-adapter",BASE,common+["--user","22021:22021","--network","container:"+gateway,*app_mount(a)],
+        guard("ingress-adapter","\nwith FixedRelay('172.28.1.2',8744,'172.28.1.3','127.0.0.1',8743) as srv:\n print('READY',flush=True);srv.serve_forever()\n"))
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as reserve:
         reserve.bind(("127.0.0.1",0));port=reserve.getsockname()[1]
-    connector_program="\nwith FixedRelay('172.29.2.2',8745,'172.29.2.1','172.29.1.2',8744) as srv:\n print('READY',flush=True);srv.serve_forever()\n"
-    connector=start("connector",BASE,common+["--user","21022:21022","--network","name="+name+"-host-inlet,ip=172.29.2.2,gw-priority=1",
-        "--network","name="+name+"-ingress,ip=172.29.1.3","--sysctl","net.ipv6.conf.all.disable_ipv6=1",
+    connector_program="\nwith FixedRelay('172.28.2.2',8745,'172.28.2.1','172.28.1.2',8744) as srv:\n print('READY',flush=True);srv.serve_forever()\n"
+    connector=start("connector",BASE,common+["--user","22022:22022","--network","name="+name+"-host-inlet,ip=172.28.2.2,gw-priority=1",
+        "--network","name="+name+"-ingress,ip=172.28.1.3","--sysctl","net.ipv6.conf.all.disable_ipv6=1",
         "--publish",f"127.0.0.1:{port}:8745",*app_mount(c)],guard("connector",connector_program))
     helper_flags=["--read-only","--cap-drop","ALL","--cap-add","NET_ADMIN","--security-opt","no-new-privileges",
          "--pids-limit","32","--memory","64m","--memory-swap","64m","--cpus",".25","--user","0:0"]
@@ -187,8 +187,8 @@ with socket.socket() as srv:
     doc=json.loads(nft(cn_helper,"-j","-n","list","table","inet","pc398_observe"));record("pre-release-source-observer.json",doc)
     sets=[x["set"] for x in doc["nftables"] if "set" in x and x["set"]["name"]=="source4"]
     source=[entry["elem"]["val"] for entry in (sets[0].get("elem",[]) if sets else [])]
-    record("pre-release-source.json",{"expected":"172.29.2.1","observed":source,"response":pre_response})
-    expect(source==["172.29.2.1"] and not pre_response,"host publisher exact source before release")
+    record("pre-release-source.json",{"expected":"172.28.2.1","observed":source,"response":pre_response})
+    expect(source==["172.28.2.1"] and not pre_response,"host publisher exact source before release")
     nft(cn_helper,"delete","table","inet","pc398_observe")
     for container,label,helper,path in ((gateway,"gateway",gw_helper,"gateway"),(adapter,"ingress-adapter",gw_helper,"adapter"),(connector,"connector",cn_helper,"connector")):
         proof=wait(lambda:challenge(container,label),label+" challenge")
@@ -207,7 +207,7 @@ with socket.socket() as srv:
 import threading
 def run(p,udp=False):
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
-    s.bind(("172.29.2.9",p))
+    s.bind(("172.28.2.9",p))
     if not udp:s.listen()
     while True:
         if udp:
@@ -222,9 +222,9 @@ for p,u in ((8443,False),(53,True),(9999,True)):threading.Thread(target=run,args
 print("READY",flush=True);time.sleep(120)
 """
     peer=start("wrong-peer",BASE,common+["--user","65534:65534","--sysctl","net.ipv4.ip_unprivileged_port_start=53",
-        "--network","name="+name+"-host-inlet,ip=172.29.2.9"],"import socket,time\n"+peer_program)
-    tenant=start("tenant-b-dummy",BASE,common+["--user","65534:65534","--network","name="+name+"-private-b,ip=172.29.11.3"],
-        "import socket,time\ns=socket.socket();s.bind(('172.29.11.3',8743));s.listen();print('READY',flush=True);time.sleep(120)")
+        "--network","name="+name+"-host-inlet,ip=172.28.2.9"],"import socket,time\n"+peer_program)
+    tenant=start("tenant-b-dummy",BASE,common+["--user","65534:65534","--network","name="+name+"-private-b,ip=172.28.11.3"],
+        "import socket,time\ns=socket.socket();s.bind(('172.28.11.3',8743));s.listen();print('READY',flush=True);time.sleep(120)")
     for d in (peer,tenant):wait(lambda:"READY" in docker("logs",d),"controlled peer ready")
     probe="""
 import socket,sys,json
@@ -253,13 +253,13 @@ print(json.dumps({'ok':ok}))
         n=next(x["counter"]["packets"] for x in rows if "counter" in x)
         nft(helper,"delete","table","inet","pc398_count");return n
     for protocol,p in (("tcp",8443),("udp",53),("udp",9999)):
-        expect(attempt(peer,protocol,"172.29.2.9",p),"controlled peer echo listener "+protocol+str(p))
-        count_rule(cn_helper,"output","daddr","172.29.2.9",protocol,p)
-        expect(not attempt(connector,protocol,"172.29.2.9",p) and counted(cn_helper)>0,"connector denied counted "+protocol+str(p))
-    count_rule(cn_helper,"input","saddr","172.29.2.9","tcp",8745)
-    expect(not attempt(peer,"tcp","172.29.2.2",8745) and counted(cn_helper)>0,"connector wrong-source denied counted")
-    count_rule(cn_helper,"output","daddr","172.29.11.3","tcp",8743)
-    expect(not attempt(connector,"tcp","172.29.11.3",8743),"connector cross-tenant controlled deny")
+        expect(attempt(peer,protocol,"172.28.2.9",p),"controlled peer echo listener "+protocol+str(p))
+        count_rule(cn_helper,"output","daddr","172.28.2.9",protocol,p)
+        expect(not attempt(connector,protocol,"172.28.2.9",p) and counted(cn_helper)>0,"connector denied counted "+protocol+str(p))
+    count_rule(cn_helper,"input","saddr","172.28.2.9","tcp",8745)
+    expect(not attempt(peer,"tcp","172.28.2.2",8745) and counted(cn_helper)>0,"connector wrong-source denied counted")
+    count_rule(cn_helper,"output","daddr","172.28.11.3","tcp",8743)
+    expect(not attempt(connector,"tcp","172.28.11.3",8743),"connector cross-tenant controlled deny")
     record("cross-tenant-attempt.json",{"attemptCount":counted(cn_helper)})
     # Process restart in exact connector namespace: stale marker is not proof.
     stale=challenge(connector,"connector")

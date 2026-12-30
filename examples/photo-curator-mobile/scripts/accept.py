@@ -55,7 +55,23 @@ def tests(directory, cwd=ROOT, *, concurrent=False):
     return int(matches[-1])
 
 
-def container():
+def offline_base(base, source, donor, prepared):
+    # Reuse only site-packages from an explicitly identified, cached runtime.
+    # Both Dockerfiles still install/check the pinned requirements without egress.
+    check(re.fullmatch("sha256:[0-9a-f]{64}", source), "need a local immutable dependency image")
+    def layers(image):
+        return json.loads(run("docker", "image", "inspect", "--format", "{{json .RootFS.Layers}}", image))
+    pinned = layers(base)
+    check(pinned and layers(source)[:len(pinned)] == pinned, "dependency image uses a different Python")
+    run("docker", "tag", source, donor)
+    path = "/usr/local/lib/python3.13/site-packages/"
+    recipe = f"FROM {base}\nCOPY --from={donor} {path} {path}\n"
+    build = subprocess.run(["docker", "build", "--network", "none", "--pull=false", "--quiet",
+                            "-t", prepared, "-"], input=recipe, text=True, capture_output=True, timeout=600)
+    check(build.returncode == 0, "offline dependency preparation failed")
+
+
+def container(offline_dependencies=None):
     suffix = uuid.uuid4().hex
     name = f"weekend-local-check:{suffix}"
     base = f"weekend-python:{suffix}"
@@ -70,11 +86,17 @@ def container():
     # contacting a registry, even in an environment with the image preloaded.
     cached = subprocess.run(["docker", "image", "inspect", "python@" + digest],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    donor = f"weekend-dependencies:{suffix}"
+    prepared = f"weekend-prepared:{suffix}"
+    check(cached or not offline_dependencies, "offline gate needs the pinned Python image cached")
     options = []
     if cached:
         run("docker", "tag", "python@" + digest, base)
         options = ["--pull=false", "--build-arg", "PYTHON_IMAGE=" + base]
     try:
+        if offline_dependencies:
+            offline_base(base, offline_dependencies, donor, prepared)
+            options = ["--network", "none", "--pull=false", "--build-arg", "PYTHON_IMAGE=" + prepared]
         run("docker", "build", "--quiet", *options, "-t", name, "-f", "backend/Dockerfile", ".",
             quiet=True)
         try:
@@ -110,14 +132,19 @@ def container():
                                   stderr=subprocess.DEVNULL).returncode == 0:
                     run("docker", "image", "rm", tag)
     finally:
+        if offline_dependencies:
+            for tag in (prepared, donor):
+                if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode == 0:
+                    run("docker", "image", "rm", tag)
         if cached:
             run("docker", "image", "rm", base)
-    return {"network": "none", "base": image, "smoke": "passed",
+    return {"network": "none", "base": image, "offlineDependencies": offline_dependencies, "smoke": "passed",
             "hostedRuntime": "non-root no tests packaged", "namedVolumeRoleStartup": "passed",
+            "roleProfiles": ["synthetic-v2", "testers"],
             "linuxSDKConfinement": 2, "linuxDeploymentPlan": 8}
 
 
-def review(out):
+def review(out, offline_dependencies=None):
     results = {"contractAndIntegration": tests("tests"), "backend": tests("backend")}
     check("PASS" in run(*PYTHON, "-m", "backend.smoke"), "startup missing")
     for name, module in (("transport", "fixtures.trial"), ("burstSDK", "backend.sdk_smoke"),
@@ -125,7 +152,7 @@ def review(out):
                          ("desktop", "fixtures.reference")):
         data = json.loads(run(*PYTHON, "-m", module))
         save(out / (name + ".json"), data)
-    results["container"] = container()
+    results["container"] = container(offline_dependencies)
     return results
 
 
@@ -206,7 +233,7 @@ def native(out):
         counts = json.loads((folder / "tests.json").read_text())
         receipt = json.loads((folder / "receipt.json").read_text())
         check(counts.get("unitTests", 0) > 0 and counts.get("journeyTests") == 5
-              and counts.get("hostedConfigured") is True and counts.get("welcomeTests") == 1
+              and counts.get("hostedJourneyTests") == 1 and counts.get("hostedConfigured") is True and counts.get("welcomeTests") == 1
               and counts.get("hostedContractTests") == 6,
               "configured iOS suite incomplete")
         results[device] = dict(counts, transfer=receipt, comparison=compare_phone(receipt, expected))
@@ -217,6 +244,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, default=os.getenv("PHOTO_CURATOR_EVIDENCE"),
                         help="new directory outside the checkout")
+    parser.add_argument("--offline-dependencies", help="reuse locally cached packages from this image ID, build without network")
     parser.add_argument("--core-only", action="store_true",
                         help="development check, excludes iOS and desktop regressions")
     args = parser.parse_args()
@@ -240,7 +268,7 @@ def main():
     print(f"Weekend check {out.name} at {sha}", flush=True)
     save(out / "summary.json", report)
     try:
-        report["checks"] = review(out)
+        report["checks"] = review(out, args.offline_dependencies)
         print("Backend, SDK protocol, transport, packaging and desktop reference passed", flush=True)
         if args.core_only:
             report["result"] = "development checks only"

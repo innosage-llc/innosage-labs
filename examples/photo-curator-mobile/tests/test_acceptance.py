@@ -62,7 +62,7 @@ class Acceptance(unittest.TestCase):
                 compare_phone(broken, 11)
 
     def test_native_acceptance_requires_exact_welcome_and_legacy_counts(self):
-        for defect in (None, "missingBlank", "wrongBlank", "missingWelcome", "wrongHost", "wrongJourney", "extraWelcome", "missingContracts", "wrongContracts", "blankContracts"):
+        for defect in (None, "missingBlank", "wrongBlank", "missingWelcome", "wrongHost", "wrongJourney", "extraWelcome", "missingHostedJourney", "missingContracts", "wrongContracts", "blankContracts"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 calls = []
@@ -80,6 +80,7 @@ class Acceptance(unittest.TestCase):
                         if defect == "wrongBlank": counts["hostedConfigured"] = True
                         if defect == "blankContracts": counts["hostedContractTests"] = 6
                     else:
+                        if defect != "missingHostedJourney": counts["hostedJourneyTests"] = 1
                         if defect == "missingWelcome": counts.pop("welcomeTests")
                         if defect == "wrongHost": counts["hostedConfigured"] = False
                         if defect == "wrongJourney": counts["journeyTests"] = 4

@@ -14,7 +14,8 @@ def network_fixture(cohort="synthetic", mode="compose-netns-controller-v1"):
     relays = ("relay-a",) if cohort == "synthetic" else ("relay-a", "relay-b", "relay-c")
     token = lambda label: probe.digest((cohort + ":" + label).encode())
     connector = ("ingress-connector",) if mode == "compose-netns-controller-v1" else ()
-    return dict(mode=mode, planSHA256=token("plan"),
+    return dict(mode=mode, profile="synthetic-v2" if cohort == "synthetic" else "testers", planSHA256=token("plan"),
+                observedRoute=probe.required_route(cohort), priorRouteQuiesced=True, endToEndVerified=True,
                 ingressMode="loopback-connector-v1" if connector else "direct-internal-v1",
                 ingressReadbackSHA256=token("ingress"),ingressSourceVerified=True,loopbackPublicationVerified=True,
                 policyImageDigest="sha256:" + "9"*64 if mode == "compose-netns-controller-v1" else None,
@@ -24,6 +25,31 @@ def network_fixture(cohort="synthetic", mode="compose-netns-controller-v1"):
 
 
 class HostedProbe(unittest.TestCase):
+    def test_separate_profile_must_match_exact_cohort(self):
+        for cohort in ("synthetic", "testers"):
+            receipt = network_fixture(cohort)
+            probe.network_control(receipt, cohort)
+            for old in ("synthetic", "synthetic-v2" if cohort == "testers" else "testers"):
+                with self.assertRaises(ValueError):
+                    probe.network_control(receipt | dict(profile=old), cohort)
+
+    def test_exclusive_mac_forward_must_match_the_single_approved_cohort(self):
+        for cohort, target, other in (("synthetic", 18746, 18744), ("testers", 18744, 18746)):
+            receipt = network_fixture(cohort)
+            route = receipt["observedRoute"]
+            self.assertEqual(route["upstream"], f"127.0.0.1:{target}")
+            self.assertEqual(route["forwardedHost"], "photo-curator-staging.innosage.co:8443")
+            for change in ({"upstream": "127.0.0.1:18743"}, {"upstream": "127.0.0.1:18745"},
+                           {"upstream": f"127.0.0.1:{other}"}, {"exclusive": False}, {"exclusive": 1},
+                           {"vpsUpstreams": [{"peer": "127.0.0.1", "privateTCP": 18745}]},
+                           {"vpsUpstreams": route["vpsUpstreams"] * 2}, {"redirects": ["elsewhere"]},
+                           {"fallbacks": ["127.0.0.1:18743"]}, {"forwardedHost": probe.HOSTNAME}):
+                with self.assertRaises(ValueError):
+                    probe.network_control(receipt | dict(observedRoute=route | change), cohort)
+            for key in ("endToEndVerified", "priorRouteQuiesced"):
+                with self.assertRaises(ValueError):
+                    probe.network_control(receipt | {key: False}, cohort)
+
     def test_default_plan_never_claims_or_reads_approval(self):
         with (patch.object(sys, "argv", ["probe"]), patch.object(probe, "HostedClient") as client,
               patch.object(probe, "private_bytes") as read, patch.object(probe, "source_revision") as source,
