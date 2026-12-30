@@ -272,14 +272,13 @@ def authorize(state, takeover=False, *, runtime=None, allow_ready=True):
             '另一会话持有本轮已保存进度的复核。请向用户确认：默认使用 --take-over 接管并从已保存进度继续，或使用 --take-over --restart-fresh 从头重新分析（保留手动选择）。',
             takeover_payload(state, runtime),
         )
+    if not current:
+        raise ValueError('请在使用稳定会话标识的对话中接管。 Use a chat with a stable reviewer identity to take over.')
     # Immediate monotonic epoch takeover; fence out previous owner.
     _record_superseded(state, state.get('run'), owner, current)
     state['owner_epoch'] = max(1, state.get('owner_epoch') or 1) + 1
     state.pop('begun', None)
-    if current:
-        state['review_owner'] = current
-    else:
-        state.pop('review_owner', None)
+    state['review_owner'] = current
     state['takeovers'] = state.get('takeovers', 0) + 1
     return True
 

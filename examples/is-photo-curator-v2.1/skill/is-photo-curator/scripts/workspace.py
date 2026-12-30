@@ -502,6 +502,7 @@ def recovery_link(runtime, issue, open_browser, *, marker=False):
         raise RuntimeError('无法打开只读选片台。 Could not open the read-only workbench.')
     if marker:
         print('WORKBENCH_URL ' + url, file=sys.stderr, flush=True)
+        print('只读恢复 · Read-only recovery', file=sys.stderr)
     else:
         print(url, flush=True)
         print('只读恢复 · Read-only recovery', scan_issue.message(issue) if issue else
@@ -517,13 +518,13 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
         version = revision()
         # Probe this launcher even when a previously authorized server is alive.
         # Never retire a working service just to report a denial in this chat.
-        if not fresh:
-            root_problem = _can_list_root(root)
-            if root_problem:
-                if ensure_scan:
-                    return recovery_link(runtime, root_problem, open_browser)
+        root_problem = _can_list_root(root)
+        if root_problem:
+            if ensure_scan and not fresh:
+                return recovery_link(runtime, root_problem, open_browser)
+            if not fresh:
                 _record_preflight_scan_failure(runtime, root_problem, expected)
-                raise scan_issue.Failure(root_problem)
+            raise scan_issue.Failure(root_problem)
         unreadable_server = False
         try:
             if fresh:
@@ -586,9 +587,6 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                 time.sleep(0.15)
             if not url:
                 raise RuntimeError('选片台未启动。请检查系统权限及隐藏目录内的 service.log。')
-        recovery = runtime/'recovery.instance'
-        if not is_link(recovery) and recovery.is_file():
-            recovery.unlink(missing_ok=True)
         if fresh:
             if actual_revision(runtime) != version or fresh_review.installed(PACKAGE) != fresh['build']:
                 raise ValueError(fresh_review.CHANGED)
@@ -601,6 +599,9 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                 with fresh_review.locks(runtime, ('curation',)):
                     ensure_inventory(runtime)
         full_url = url + (query or '')
+        recovery = runtime/'recovery.instance'
+        if not is_link(recovery) and recovery.is_file():
+            recovery.unlink(missing_ok=True)
         if open_browser:
             webbrowser.open(full_url)
     if not quiet:
@@ -662,6 +663,8 @@ def _preflight_ownership(args, runtime):
         os.environ.get('PC_TAKE_OVER') == '1'
         and args.command in ('curate', 'curation-step')
     )
+    if takeover and control.has_saved_progress(prior) and not control.reviewer(prior):
+        raise ValueError('请在使用稳定会话标识的对话中接管。 Use a chat with a stable reviewer identity to take over.')
     if not takeover and control.is_superseded(prior):
         raise control.OwnerSuperseded(
             '本轮复核已被另一会话接管，请立即停止当前会话的提交与状态修改。',
@@ -1000,6 +1003,13 @@ def main():
                 build['reasons'].append('schema')
             if state.get('runtime_sha256') not in (None,build['expected']) and state.get('status')!='ready':
                 build['reasons'].append('run')
+            if state.get('fresh_build') and state.get('status') != 'ready':
+                try:
+                    active = state.get('resume_build', state['fresh_build'])
+                    if fresh_review.installed(PACKAGE) != active:
+                        build['reasons'].append('installation')
+                except (OSError, ValueError):
+                    build['reasons'].append('installation')
             mismatch = bool(build['reasons'])
             if args.command == 'diagnostics':
                 data = diagnostics.bundle(runtime, mismatch=mismatch, probe_tools=True, build=build)
@@ -1018,18 +1028,19 @@ def main():
             if (mismatch and args.command == 'curation-next' and state.get('review_schema', 1) <= 2
                     and scan_issue.current(runtime, state)):
                 # A read-only observer can explain an older failure before idle upgrade.
-                print(json.dumps(dict(control.follow(runtime, expected=args.run), build=build, issue_source='saved')))
+                print(json.dumps(dict(control.follow(runtime, expected=args.run), build=build)))
                 return 0
             if transfer_step and mismatch and state.get('review_schema', 1) <= 2:
                 if state.get('run') != args.run:
                     print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                           next_action=dict(type='check_workspace'))))
                     return 0
-                # The old runtime cannot process a step from the new installation.
-                # Revalidate the same run through the ordinary Menu 1 entry point.
-                args.command, args.menu = 'curate', '1'
-                args.visual_only = state.get('audio') is False
-                result = dispatch(args, runtime)
+                # Dispatch through Menu 1 without changing the original operation
+                # recorded in the diagnostic trace.
+                resume = argparse.Namespace(**vars(args))
+                resume.command, resume.menu = 'curate', '1'
+                resume.visual_only = state.get('audio') is False
+                result = dispatch(resume, runtime)
                 return result
             if mismatch:
                 print(json.dumps(dict(status='version_mismatch', completed=False, may_finish=False,

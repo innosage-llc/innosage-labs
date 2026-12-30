@@ -1032,7 +1032,12 @@ def recovery_server():
             f'<main id="scan-blocked"><h1>{title}</h1><p role="alert">{escape(message)}</p>'
             f'<p>{detail}</p></main></html>').encode()
 
-    class ReadOnly(Handler):
+    class ReadOnly(http.server.BaseHTTPRequestHandler):
+        # Share response headers only. No media, editing or Help handlers.
+        log_message = Handler.log_message
+        send_bytes = Handler.send_bytes
+        respond = Handler.respond
+
         def do_GET(self):
             path = urlparse(self.path).path
             if path == base:
