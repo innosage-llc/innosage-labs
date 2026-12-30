@@ -474,10 +474,17 @@ class ReviewContinuation(unittest.TestCase):
             self.assertEqual(done['verification']['result'], 'passed')
             self.assertEqual(done['verification']['pending_count'],0)
 
+    def assert_immediate_takeover(self, payload, message):
+        # A run ID or the elapsed contact age may contain the digits 15.
+        self.assertEqual(payload['next_action']['type'], 'confirm_takeover')
+        self.assertIn('immediate', payload['instruction'].lower())
+        self.assertNotRegex(message + ' ' + payload['instruction'],
+                            r'(?i)(?:15\s*-?\s*(?:min|分钟)|900\s*-?\s*(?:sec|秒))')
+
     def test_stale_reviewer_cannot_submit_after_explicit_handoff(self):
         control = self.w.control
         s = self.state
-        s.update(status='review', submitted=40, claimed=41, begun='old', counts=dict(photos=50, videos=7),
+        s.update(run='sample15', status='review', submitted=40, claimed=41, begun='old', counts=dict(photos=50, videos=7),
                  claim=dict(requirement='video',ids=['a']), remaining=dict(video=7,events=1))
         with mock.patch.dict('os.environ',PC_REVIEWER_ID='first-session'):
             control.contact(s,time.time())
@@ -489,8 +496,7 @@ class ReviewContinuation(unittest.TestCase):
             self.assertEqual(req.exception.payload['status'], 'takeover_required')
             self.assertEqual(req.exception.payload['code'], 'TAKEOVER_REQUIRED')
             self.assertEqual(req.exception.payload['saved_progress']['submitted_batches'], 40)
-            self.assertNotIn('15', str(req.exception))
-            self.assertNotIn('15', json.dumps(req.exception.payload))
+            self.assert_immediate_takeover(req.exception.payload, str(req.exception))
             self.assertNotIn('first-session', json.dumps(req.exception.payload))
             # Check MID_REVIEW_STALE diagnostics telemetry remains accurate when contact ages.
             s['review_contact'] -= 11*3600
@@ -659,7 +665,7 @@ class ReviewContinuation(unittest.TestCase):
             self.assertEqual(prompt_payload['next_action']['default_option'], 'resume')
             self.assertIn('--take-over', prompt_payload['next_action']['resume_command'])
             self.assertIn('--restart-fresh', prompt_payload['next_action']['restart_fresh_command'])
-            self.assertNotIn('15', err + json.dumps(prompt_payload))
+            self.assert_immediate_takeover(prompt_payload, err)
             self.assertNotIn('session-1', err + json.dumps(prompt_payload))
 
             # Rule B with --take-over (default resume): succeeds immediately (0s wait), increments owner_epoch, preserves progress & manual choices.

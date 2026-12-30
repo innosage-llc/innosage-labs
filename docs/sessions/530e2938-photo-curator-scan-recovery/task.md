@@ -15,3 +15,5 @@ Use the installed synthetic regression suite to exercise unreadable and changed 
 ### Restart recovery
 
 A confirmed takeover stops the previous chat immediately. Require a successful, nonempty rescan before replacing analysis. Retain a recovery copy during the metadata update so Menu 1 can recover from interruption. Installed checks cover late stat failure, an empty folder, a denied launcher preflight, hard stops during scan and publication, and a later successful restart. Confirm accepted work, usage, manual selections and the outstanding batch survive failure.
+
+The continuation tests now distinguish an instruction to wait from the same digits in a generated run identifier. Verify immediate takeover with an identifier containing 15 and check the explicit confirmation action and user-facing time guidance.
