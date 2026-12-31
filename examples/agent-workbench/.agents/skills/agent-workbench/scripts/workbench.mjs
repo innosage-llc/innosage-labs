@@ -9,7 +9,7 @@ const assets = new Map([
   ['/', ['text/html', 'index.html']],
   ['/app.js', ['text/javascript', 'app.js']],
   ['/style.css', ['text/css', 'style.css']]
-].map(([route, [type, file]]) => [route, [type, readFileSync(new URL('./web/' + file, import.meta.url))]]))
+].map(([route, [type, file]]) => [route, [type, readFileSync(new URL('../web/' + file, import.meta.url))]]))
 
 function prompt(input, messages) {
   if (typeof input.text === 'string' && Object.keys(input).length === 2) return input.text.trim()
@@ -25,11 +25,12 @@ function prompt(input, messages) {
 // thread. Browser requests carry messages or selection IDs, never a thread ID.
 /** @param {{session: {
  *   name: string, matches: (id: string) => boolean,
- *   read: (pendingTurn?: string) => Promise<{threadId:string, messages:object[],
+ *   read: (pendingTurn?: string, launching?: boolean) => Promise<{threadId:string, messages:object[],
  *     busy:boolean, failed:boolean, observed:boolean}>,
  *   send: (text: string, operation: string) => Promise<string>
- * }, control: string, open: (url: string) => Promise<unknown>}} options */
-export async function serve({ session, control, open }) {
+ * }, control: string, open: (url: string) => Promise<unknown>,
+ * onStop?: () => void, onUse?: () => void}} options */
+export async function serve({ session, control, open, onStop, onUse }) {
   let pairing, access, sending = false, pendingTurn, uncertain = false
   const used = new Set()
   let origin
@@ -71,6 +72,7 @@ export async function serve({ session, control, open }) {
       const expected = pendingTurn
       const { observed, ...state } = await session.read(expected)
       if (req.headers.authorization !== 'Bearer ' + access) return reply(403)
+      onUse?.()
       if (observed && expected === pendingTurn) pendingTurn = undefined
       if (pairing?.code === null) pairing.finish(true)
       return reply(200, {
@@ -106,7 +108,7 @@ export async function serve({ session, control, open }) {
   await once(http, 'listening')
   origin = 'http://127.0.0.1:' + http.address().port
 
-  // A child of this app server must identify the exact thread we observed at startup.
+  // Only the private local control socket can request pairing or revocation.
   const launcher = createSocket(socket => {
     socket.on('error', () => {})
     socket.setTimeout(18000, () => socket.destroy())
@@ -116,11 +118,16 @@ export async function serve({ session, control, open }) {
       if (body.length > 64) return socket.destroy()
       if (!body.endsWith('\n')) return
       socket.pause()
+      if (onStop && body.startsWith('stop ') && session.matches(body.slice(5).trim())) {
+        access = undefined
+        return socket.end('stopped', onStop)
+      }
       if (pairing || !session.matches(body.trim())) return socket.end('unavailable')
       const code = token()
       const finish = ok => {
         if (pairing?.finish !== finish) return
         clearTimeout(timer)
+        if (!ok && pairing.code === null) access = undefined
         pairing = undefined
         socket.end(ok ? 'connected' : 'unavailable')
       }
@@ -128,7 +135,7 @@ export async function serve({ session, control, open }) {
       pairing = { code, finish }
       socket.on('close', () => finish(false))
       try {
-        await session.read()
+        await session.read(undefined, true)
         if (pairing?.code === code) await open(origin + '/#' + code)
       } catch { finish(false) }
     })

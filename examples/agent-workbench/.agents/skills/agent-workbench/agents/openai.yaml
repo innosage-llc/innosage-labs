@@ -1,0 +1,6 @@
+interface:
+  display_name: Agent Workbench
+  short_description: Open this Codex CLI conversation in a local browser
+  default_prompt: Open $agent-workbench for this terminal conversation.
+policy:
+  allow_implicit_invocation: false

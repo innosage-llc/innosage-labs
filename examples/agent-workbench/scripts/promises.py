@@ -11,11 +11,13 @@ from run_promise_health import evaluate_promise_health
 registry = ROOT / 'promises/registry.json'
 cases = json.loads(registry.read_text())['promises']
 expected = {f'AW-{i:02}': 'contracts.Workbench.test_' + name
-            for i, name in enumerate(('launch', 'terminal', 'browser', 'context', 'selection'), 1)}
+            for i, name in enumerate(('launch', 'terminal', 'browser', 'context', 'selection',
+                                      'install', 'shared', 'dedicated', 'guide'), 1)}
 if len(cases) != len(expected) or {p['id']: p['positive_check'] for p in cases} != expected:
     sys.exit('Missing, duplicate or remapped promise check')
 for case in cases:
-    if case['fixture'] != 'fixtures/thread.json' or not (ROOT / case['fixture']).is_file():
+    fixture = 'fixtures/install.json' if case['id'] == 'AW-09' else 'fixtures/thread.json'
+    if case['fixture'] != fixture or not (ROOT / fixture).is_file():
         sys.exit(f"{case['id']} missing fixture")
 report, code = evaluate_promise_health(registry)
 print(json.dumps(report, indent=2))

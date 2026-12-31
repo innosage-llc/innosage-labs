@@ -1,0 +1,74 @@
+# Agent Workbench installation guide for local Codex
+
+Use only for an explicit installation request on this computer. Answer in the
+user's language. Do not launch a browser, terminal, daemon or chat during setup.
+Use the current user and Codex profile. Never change global settings or run
+downloaded setup scripts. Installation needs Python 3 and GitHub access.
+
+## Pin the source
+
+Fetch the original raw URL supplied by the user over HTTPS as plain text.
+Keep those bytes for verification. Match the entire URL against this Python
+pattern and keep the complete ref, including slashes.
+
+Source: https://raw\.githubusercontent\.com/innosage-llc/innosage-labs/(?P<ref>[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_-]+)*)/examples/agent-workbench/llms?\.txt
+
+A 40-character lowercase hex ref is the exact commit SHA. Use it unchanged.
+Otherwise resolve the exact branch once by HTTPS GET, replacing {ref} with
+the captured ref. Require ref = refs/heads/{ref}, object.type = commit and
+object.sha = a full 40-character lowercase hex SHA.
+
+Branch: https://api.github.com/repos/innosage-llc/innosage-labs/git/ref/heads/{ref}
+
+For a branch, fetch this same guide with the ref replaced by that SHA and
+verify the bytes match before continuing. Retry transient download errors
+only at the same URL. Stop on ambiguity, mismatch or persistent failure.
+Never fall back to main, another revision or a local checkout.
+
+## Install or verify
+
+Use Codex's built-in $skill-installer. Read its SKILL.md and set INSTALLER to
+the absolute path of its own scripts/install-skill-from-github.py. Check its
+destination under the active CODEX_HOME (default ~/.codex), skills/agent-workbench.
+
+Do not overwrite, move or delete any existing skill. If the destination exists,
+skip installation and verify it read-only below. Stop and report any symlink,
+non-directory destination or conflicting copy of the skill. For a different or
+partial install, explain the conflict and ask before any separate backup/update.
+
+Only for an absent destination, use the local installer with these arguments,
+substituting the pinned SHA. Respect normal download and write approvals.
+
+Install: python3 "$INSTALLER" --repo innosage-llc/innosage-labs --ref "$SHA" --path examples/agent-workbench/.agents/skills/agent-workbench --method download
+
+Verify without executing the installed code. Read the checksum list directly
+from the raw guide. Compare the exact file set and SHA-256 of every regular
+file relative to the installed directory. Reject missing, extra, linked or
+changed files. No clone, npm or additional setup is needed. On failure name
+the step and any changes already made, then stop. Never claim a partial
+install succeeded.
+
+## Report
+
+Say whether installed or already present, give the verified commit link and
+explain how to select and send $agent-workbench next turn in the intended
+native Codex CLI chat. If the picker is stale, restart Codex and resume that
+chat. Mention macOS, Node.js 22+, a local browser and the signed-in shared
+daemon for same-chat access. Check Connected and the matching thread suffix.
+A separate empty chat always needs explicit consent. Keep approvals in the
+CLI and use $agent-workbench stop before quitting.
+
+## SHA-256
+6ad0a2c2ccbf1524715aa472a187f43495931279d86a2a630ffc225f2078d005  SKILL.md
+64fca1c87aa230e2edecda131e0e42322da2423a9a6d479eebeacf02ec0f3cc3  agents/openai.yaml
+bd7854d7eab8c60cc3515d2c05dc0fb9c3a0f1e0ac7040046f4671ed3d5346d8  scripts/bridge.mjs
+d0351f65022abd081c8563129a257df236b6461595b0a4addb21c55312b026f2  scripts/codex.mjs
+17d000c9bdd4ef5d22389816f600654716d299e0f4a1ec2e1efb1a592913d759  scripts/dedicated.mjs
+9f8a5bddb0b2cf45c1aa80336f13681c90105d6550fd8fe32d94ccc9f0d1e00a  scripts/local.mjs
+8ec07c2cac887d0beda0b455c3eb021b7eabe1ee17af6eb8c69a04bb2a0180b2  scripts/open.mjs
+359fc7224732130dac3a143982666e64702e19dc9a41fc66fc1579de8610a4f9  scripts/start.mjs
+7c0dcabb7dd61e178f1985992c4b4557033b4a738986698a6c7d2f970de3d022  scripts/unix.mjs
+d4865c3b881794901a75709012cb80defb84eb2960c9e7063ccfebeff00d5d3a  scripts/workbench.mjs
+5a5fb66481699ef025f8227a3c2f9c34fdb6fbd62de7f55c5caddc8c252b28fe  web/app.js
+bf484599e03099f0dd8be2d4de83652f6a3414d792defe51263f87c9bb0ca7c8  web/index.html
+f1aaf99e869c14f860a266c906f28b162a23bbe07bad8bb080865312fcbdd264  web/style.css
